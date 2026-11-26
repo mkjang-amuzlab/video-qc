@@ -9,7 +9,7 @@ IMG=${VQA_IMAGE:-vqa-dev}
 cd "$(dirname "$0")"
 
 # ponytail: one-way tar sync, deleted files linger remotely; switch to rsync if that bites.
-files=$(ls -d Dockerfile .dockerignore CMakeLists.txt src tests 2>/dev/null || true)
+files=$(ls -d Dockerfile .dockerignore CMakeLists.txt src tests models 2>/dev/null || true)
 tar -czf - $files | ssh "$HOST" "mkdir -p $DIR && tar -xzf - -C $DIR"
 
 if [ $# -eq 0 ]; then

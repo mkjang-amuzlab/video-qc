@@ -37,3 +37,16 @@ set_tests_properties(analyze PROPERTIES FIXTURES_REQUIRED samples)
 add_test(NAME e2e COMMAND ${CMAKE_COMMAND} -DVQA=$<TARGET_FILE:vqa> -DS=${SAMPLES_DIR} -DTMP=${CMAKE_BINARY_DIR}
          -P ${CMAKE_SOURCE_DIR}/tests/e2e.cmake)
 set_tests_properties(e2e PROPERTIES FIXTURES_REQUIRED samples)
+
+# 4024 PVQ: ONNX Runtime (Dockerfile installs it under /opt/onnxruntime)
+find_path(ORT_INCLUDE onnxruntime_cxx_api.h PATHS /opt/onnxruntime/include REQUIRED)
+find_library(ORT_LIB onnxruntime PATHS /opt/onnxruntime/lib REQUIRED)
+target_sources(vqa_core PRIVATE src/pvq.cpp)
+target_include_directories(vqa_core PUBLIC ${ORT_INCLUDE})
+target_link_libraries(vqa_core PUBLIC ${ORT_LIB})
+
+add_executable(test_pvq tests/test_pvq.cpp)
+target_link_libraries(test_pvq PRIVATE vqa_core)
+target_compile_definitions(test_pvq PRIVATE MODEL_DIR="${CMAKE_SOURCE_DIR}/models" FFMPEG_EXE="${FFMPEG_EXE}"
+                           TMP_DIR="${CMAKE_BINARY_DIR}")
+add_test(NAME pvq COMMAND test_pvq)
