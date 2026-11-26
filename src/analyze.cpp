@@ -108,6 +108,25 @@ void collect(Pipe& p, const AVFrame* f, double start, Detections& d) {
     } else if (fs && !fe) {
         p.freeze_open = num(fs, start);
     }
+
+    // silencedetect m=1 keys: lavfi.silence_start.N / lavfi.silence_end.N, N = channel + 1.
+    // A frame keeps only the last start/end per channel (d=0 also fires on waveform zero crossings),
+    // so: close on end; open on start only if it came after that end. Error <= one audio frame.
+    const AVDictionaryEntry* e = nullptr;
+    std::map<int, double> ends;
+    while ((e = av_dict_get(f->metadata, "lavfi.silence_end.", e, AV_DICT_IGNORE_SUFFIX))) {
+        int ch = std::atoi(e->key + std::strlen("lavfi.silence_end.")) - 1;
+        ends[ch] = num(e->value, start);
+        if (auto it = p.silence_open.find(ch); it != p.silence_open.end()) {
+            d.silence.push_back({it->second, ends[ch], ch});
+            p.silence_open.erase(it);
+        }
+    }
+    while ((e = av_dict_get(f->metadata, "lavfi.silence_start.", e, AV_DICT_IGNORE_SUFFIX))) {
+        int ch = std::atoi(e->key + std::strlen("lavfi.silence_start.")) - 1;
+        double s = num(e->value, start);
+        if (auto it = ends.find(ch); it == ends.end() || s > it->second) p.silence_open[ch] = s;
+    }
 }
 
 void drain(Pipe& p, AVFrame* out, double start, Detections& d) {
@@ -140,7 +159,6 @@ void decode(Pipe& p, const AVPacket* pkt, AVFrame* frame, AVFrame* out, double s
 }  // namespace
 
 Detections analyze(const std::string& path, const Template& t) {
-    (void)t;
     AVFormatContext* raw = nullptr;
     if (int e = avformat_open_input(&raw, path.c_str(), nullptr, nullptr); e < 0)
         throw std::runtime_error(path + ": " + av_err(e));
@@ -162,6 +180,14 @@ Detections analyze(const std::string& path, const Template& t) {
         p->open_decoder();
         d.fps = av_q2d(av_guess_frame_rate(fmt.get(), p->st, nullptr));
         pipes[vi] = std::move(p);
+    }
+    if (int ai = av_find_best_stream(fmt.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0); ai >= 0) {
+        auto p = std::make_unique<Pipe>();
+        p->st = fmt->streams[ai];
+        p->filters = "silencedetect=n=" + std::to_string(t.silence_db) + "dB:d=0:m=1";
+        p->open_decoder();
+        d.audio_channels = p->st->codecpar->ch_layout.nb_channels;
+        pipes[ai] = std::move(p);
     }
 
     std::unique_ptr<AVPacket, void (*)(AVPacket*)> pkt(av_packet_alloc(), [](AVPacket* x) { av_packet_free(&x); });

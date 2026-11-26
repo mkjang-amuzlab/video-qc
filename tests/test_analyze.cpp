@@ -45,6 +45,23 @@ int main() {
 
     assert(judge(analyze(S("corrupt.ts"), O).black, O.black_s, 9.0).size() == 1);
 
+    // Audio: AAC frame boundaries, so 0.05 s tolerance.
+    auto s = analyze(S("silence7.ts"), O);
+    auto si = judge(s.silence, O.silence_s, s.duration);
+    assert(s.audio_channels == 2 && si.size() == 2 && si[0].channel != si[1].channel);
+    assert(near(si[0].start, 2.0, 0.05) && near(si[0].end, 9.0, 0.05));
+
+    auto sl = analyze(S("silence_left.ts"), T);
+    auto li = judge(sl.silence, T.silence_s, sl.duration);
+    assert(li.size() == 1 && li[0].channel == 0);
+
+    auto e = analyze(S("silence_eof.ts"), T);
+    auto ei = judge(e.silence, T.silence_s, e.duration);
+    assert(ei.size() == 2 && near(ei[0].end, e.duration, 0.05));
+
+    auto m = analyze(S("motion.ts"), T);  // raw has sub-ms zero-crossing hits at d=0; none may pass judging
+    assert(judge(m.silence, T.silence_s, m.duration).empty());
+
     bool threw = false;
     try { analyze(S("missing.ts"), O); } catch (const std::runtime_error&) { threw = true; }
     assert(threw);

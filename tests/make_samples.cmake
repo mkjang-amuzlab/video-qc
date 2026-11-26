@@ -49,6 +49,18 @@ sample(freeze2f.ts
 
 sample(video_only.ts -f lavfi -i testsrc=${V}:d=3 -an ${ENC})
 
+# Audio: 1 kHz sine at -20 dBFS with digital silence where noted (aevalsrc, one expression per channel).
+set(SINE "0.1*sin(2*PI*1000*t)")
+sample(silence7.ts
+  -f lavfi -i testsrc=${V}:d=10
+  -f lavfi -i "aevalsrc=exprs='if(between(t,2,9),0,${SINE})':s=48000:d=10" -map 0:v -map 1:a ${ENC})
+sample(silence_left.ts
+  -f lavfi -i testsrc=${V}:d=10
+  -f lavfi -i "aevalsrc=exprs='if(between(t,2,5),0,${SINE})|${SINE}':s=48000:d=10" -map 0:v -map 1:a ${ENC})
+sample(silence_eof.ts
+  -f lavfi -i testsrc=${V}:d=4
+  -f lavfi -i "aevalsrc=exprs='if(gte(t,2),0,${SINE})':s=48000:d=4" -map 0:v -map 1:a ${ENC})
+
 # black5.ts with 20 TS packets zeroed in the middle.
 if(NOT EXISTS "${OUT}/corrupt.ts")
   file(COPY_FILE "${OUT}/black5.ts" "${OUT}/corrupt.ts")
