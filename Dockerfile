@@ -15,3 +15,16 @@ ENV PATH=/opt/ffmpeg/bin:$PATH \
     PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig \
     LD_LIBRARY_PATH=/opt/ffmpeg/lib
 WORKDIR /src
+# ONNX Runtime (MIT), official Microsoft CPU build from the NuGet package Microsoft.ML.OnnxRuntime
+# (github.com/microsoft/onnxruntime release tarballs were unreachable from the build server).
+ARG ORT_VERSION=1.22.0
+ARG ORT_SHA256=d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a
+RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL -o /tmp/ort.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ORT_VERSION}/microsoft.ml.onnxruntime.${ORT_VERSION}.nupkg \
+    && echo "${ORT_SHA256}  /tmp/ort.nupkg" | sha256sum -c - \
+    && mkdir -p /opt/onnxruntime/include /opt/onnxruntime/lib \
+    && unzip -q -j /tmp/ort.nupkg 'build/native/include/*' -d /opt/onnxruntime/include \
+    && unzip -q -j /tmp/ort.nupkg 'runtimes/linux-x64/native/libonnxruntime.so' LICENSE -d /opt/onnxruntime/lib \
+    && ln -s libonnxruntime.so /opt/onnxruntime/lib/libonnxruntime.so.1 \
+    && rm /tmp/ort.nupkg
+ENV LD_LIBRARY_PATH=/opt/ffmpeg/lib:/opt/onnxruntime/lib
