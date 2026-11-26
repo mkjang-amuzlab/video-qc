@@ -1,0 +1,62 @@
+# Generate synthetic test samples with the ffmpeg CLI.
+# Usage: cmake -DFFMPEG_EXE=<ffmpeg> -DOUT=<dir> -P make_samples.cmake
+# Existing files are kept; delete tests/samples/ to regenerate.
+file(MAKE_DIRECTORY "${OUT}")
+
+set(V "s=320x240:r=30000/1001")
+set(ENC -c:v libopenh264 -b:v 2M -pix_fmt yuv420p -c:a aac -ac 2 -ar 48000 -f mpegts)
+
+function(sample name)
+  if(EXISTS "${OUT}/${name}")
+    return()
+  endif()
+  execute_process(COMMAND "${FFMPEG_EXE}" -y -v error ${ARGN} "${OUT}/${name}" RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0)
+    file(REMOVE "${OUT}/${name}")
+    message(FATAL_ERROR "sample ${name} failed: ${rc}")
+  endif()
+endfunction()
+
+# Note: graphs avoid ';' (CMake list separator); multi-part videos use several lavfi inputs + concat.
+sample(black5.ts
+  -f lavfi -i testsrc=${V}:d=2 -f lavfi -i color=c=black:${V}:d=5 -f lavfi -i testsrc=${V}:d=2
+  -f lavfi -i sine=f=1000:sample_rate=48000:d=9
+  -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
+
+sample(black3.ts
+  -f lavfi -i testsrc=${V}:d=2 -f lavfi -i color=c=black:${V}:d=3 -f lavfi -i testsrc=${V}:d=2
+  -f lavfi -i sine=f=1000:sample_rate=48000:d=7
+  -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
+
+# Centered white square: 55x55 = 3.9 % of the frame, then 68x68 = 6.0 %.
+sample(logo.ts
+  -f lavfi -i color=c=black:${V}:d=5,drawbox=x=132:y=92:w=55:h=55:c=white:t=fill
+  -f lavfi -i color=c=black:${V}:d=5,drawbox=x=126:y=86:w=68:h=68:c=white:t=fill
+  -f lavfi -i sine=f=1000:sample_rate=48000:d=10
+  -filter_complex [0:v][1:v]concat=n=2:v=1:a=0[v] -map [v] -map 2:a ${ENC})
+
+sample(freeze_eof.ts
+  -f lavfi -i testsrc=${V}:d=2,tpad=stop_mode=clone:stop_duration=7
+  -f lavfi -i sine=f=1000:sample_rate=48000:d=9 -map 0:v -map 1:a ${ENC})
+
+sample(motion.ts
+  -f lavfi -i testsrc=${V}:d=10 -f lavfi -i sine=f=1000:sample_rate=48000:d=10 -map 0:v -map 1:a ${ENC})
+
+# Frame 30 shown twice: one 2-frame freeze.
+sample(freeze2f.ts
+  -f lavfi -i testsrc=${V}:d=3,loop=loop=1:size=1:start=30
+  -f lavfi -i sine=f=1000:sample_rate=48000:d=3 -map 0:v -map 1:a ${ENC})
+
+sample(video_only.ts -f lavfi -i testsrc=${V}:d=3 -an ${ENC})
+
+# black5.ts with 20 TS packets zeroed in the middle.
+if(NOT EXISTS "${OUT}/corrupt.ts")
+  file(COPY_FILE "${OUT}/black5.ts" "${OUT}/corrupt.ts")
+  file(SIZE "${OUT}/corrupt.ts" size)
+  math(EXPR mid "${size} / 188 / 2")
+  execute_process(COMMAND dd if=/dev/zero "of=${OUT}/corrupt.ts" bs=188 seek=${mid} count=20 conv=notrunc
+                  RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "corrupt.ts failed")
+  endif()
+endif()
