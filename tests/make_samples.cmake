@@ -118,3 +118,7 @@ sample(clean.mp4 -f lavfi -i testsrc=${V}:d=3 ${TONE3}
 sample(clean.mxf -f lavfi -i testsrc=s=320x240:r=25:d=3 ${TONE3}
   -c:v mpeg2video -b:v 2M -pix_fmt yuv420p -c:a pcm_s16le -ar 48000 -f mxf)
 sample(clean.mpg -f lavfi -i testsrc=${V}:d=3 ${TONE3} -c:v mpeg2video -b:v 2M -c:a mp2 -f mpeg)
+# 4001: one black 16x16 macroblock on the grid at (64,64) of a flat grey picture, in frame 30 only.
+sample(macroblock.ts
+  -f lavfi -i "color=c=gray:${V}:d=3,drawbox=x=64:y=64:w=16:h=16:c=black:t=fill:enable='eq(n,30)'" ${TONE3}
+  -map 0:v -map 1:a ${ENC})

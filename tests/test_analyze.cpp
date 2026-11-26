@@ -93,6 +93,13 @@ int main() {
     auto cl = analyze(S("clip.wav"), O);
     assert(!cl.clips.empty() && cl.clips[0].channel == 0 && near(cl.clips[0].start, 1.0, 0.02) && cl.clips[0].same_value);
 
+    // 4001 (provisional criteria): sudden grid-aligned block in one frame -> one short instance; none in clean content
+    auto mb = analyze(S("macroblock.ts"), O);
+    assert(mb.macroblock.size() == 1 && near(mb.macroblock[0].start, 1.001) && mb.macroblock[0].end - mb.macroblock[0].start < 0.05);
+    for (auto* x : {&m, &cb, &ss, &fl, &l, &f})
+        if (!x->macroblock.empty()) std::fprintf(stderr, "4001 false positive at %.3f\n", x->macroblock[0].start);
+    assert(m.macroblock.empty() && cb.macroblock.empty() && ss.macroblock.empty() && fl.macroblock.empty() && l.macroblock.empty());
+
     // 103: damaged packets are reported; 101 summary rows
     assert(!analyze(S("corrupt.ts"), O).decode_errors.empty());
     bool gop = false, loud = false;

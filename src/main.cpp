@@ -90,6 +90,7 @@ int main(int argc, char** argv) {
 
     std::vector<ItemResult> items = {
         make_item("103", "Decode Error", errors),
+        make_item("4001.001", "Macroblocking", judge(d.macroblock, 0, end)),
         make_item("4002.001", "Black", judge(black, t->black_s, end)),
         make_item("4002.003", "Freeze", judge(freeze, t->freeze_s, end)),
         make_item("4012", "Colour Bar", judge(d.colorbar, 0, end)),
@@ -100,7 +101,7 @@ int main(int argc, char** argv) {
                   merge_all_channels(judge(d.silence, t->silence_s, end), judge(silent, t->silence_s, end))),
         pvq_item(pq, end),
     };
-    items[6].na = items[7].na = !audio;
+    items[7].na = items[8].na = !audio;  // 6001, 6002
     if (pr.stop())
         for (auto& it : items) it.na = true;
     items.insert(items.begin(), probe_item(pr));

@@ -21,7 +21,7 @@ struct Clip { double start, end; int channel; bool same_value, over_one; };
 struct DecodeError { double t; long long pos; std::string where, msg; };
 
 struct Detections {
-    std::vector<Interval> black, freeze, silence, colorbar;
+    std::vector<Interval> black, freeze, silence, colorbar, macroblock;
     std::vector<Cut> cuts;
     std::vector<Clip> clips;
     std::vector<DecodeError> decode_errors;

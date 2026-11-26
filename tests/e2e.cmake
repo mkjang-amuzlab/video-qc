@@ -28,6 +28,7 @@ run("${S}/motion.ts")
 expect("motion exit code" rc EQUAL 0)
 string(FIND "${out}" "\"status\": \"ERROR\"" i)
 expect("motion should have no ERROR" i EQUAL -1)
+has("${out}" "\"id\": \"4001.001\"")
 
 set(kr "${TMP}/블랙 샘플(팬츠).ts")
 file(COPY_FILE "${S}/black5.ts" "${kr}")

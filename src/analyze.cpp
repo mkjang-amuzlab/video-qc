@@ -1,5 +1,6 @@
 #include "analyze.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdlib>
@@ -50,7 +51,7 @@ struct Pipe {
     std::string filters;  // middle of the graph, e.g. "blackdetect=...,freezedetect=..."
     std::string args;     // buffer source args the current graph was built with
     double silence_min = 0;  // shorter silences are dropped right away (judge would drop them anyway)
-    std::optional<double> black_open, freeze_open, colorbar_open;
+    std::optional<double> black_open, freeze_open, colorbar_open, mb_open;
     std::map<int, double> silence_open;  // channel (within this stream) -> start
     int ch_offset = 0;                   // first report channel of this audio stream
 
@@ -59,6 +60,8 @@ struct Pipe {
     double ysum = 0, usum = 0, vsum = 0;
     long frames = 0;
     int depth = 8;
+    std::vector<float> mb_edge;  // 4001: previous frame's block edge strength
+    double mb_area = 0.05, err_t = -1e9;  // area threshold (%); time of the last frame the decoder flagged
     // audio
     std::vector<Run> runs;
     std::string loud_i, loud_lra, true_peak;
@@ -270,7 +273,63 @@ const char* meta(const AVFrame* f, const char* key) {
     return e ? e->value : nullptr;
 }
 
-// Video frame pixels: thumbnails/cuts, colour bars, active picture.
+// 4001 (provisional; criteria open, see docs/research/4001-macroblocking-methods.md): a 16x16 luma block is
+// broken when its 4 edges jump much more than the pixels just inside them and did not one frame earlier
+// (grid-aligned and sudden). 4-connected broken blocks form one region; the largest region's area is returned.
+// ponytail: knobs are first guesses, calibrate on damaged material; no motion compensation, cut frames skipped.
+constexpr int kMb = 16;
+constexpr double kEdgeMin = 10, kEdgeRatio = 3, kEdgeRatioErr = 2, kErrWindowS = 2;
+
+// Mean edge jump over the 4 block sides; *sides = how many sides alone reach kEdgeMin (text/graphics strokes
+// usually line up with only one or two sides of a block, a replaced block with all four).
+double block_edges(const Pix& px, int x0, int y0, double* inner, int* sides) {
+    int s[4] = {}, in = 0, x1 = x0 + kMb - 1, y1 = y0 + kMb - 1;
+    for (int i = 0; i < kMb; ++i) {
+        int x = x0 + i, y = y0 + i;
+        s[0] += std::abs(px(0, x0 - 1, y) - px(0, x0, y)), s[1] += std::abs(px(0, x1, y) - px(0, x1 + 1, y));
+        s[2] += std::abs(px(0, x, y0 - 1) - px(0, x, y0)), s[3] += std::abs(px(0, x, y1) - px(0, x, y1 + 1));
+        in += std::abs(px(0, x0, y) - px(0, x0 + 1, y)) + std::abs(px(0, x1 - 1, y) - px(0, x1, y)) +
+              std::abs(px(0, x, y0) - px(0, x, y0 + 1)) + std::abs(px(0, x, y1 - 1) - px(0, x, y1));
+    }
+    *sides = 0;
+    for (int v : s) *sides += v >= kEdgeMin * kMb;
+    *inner = in / (4.0 * kMb);
+    return (s[0] + s[1] + s[2] + s[3]) / (4.0 * kMb);
+}
+
+double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
+    int bw = w / kMb, bh = h / kMb, n = bw * bh;
+    std::vector<float> edge(n, 0);
+    std::vector<uint8_t> hit(n, 0);
+    skip |= p.mb_edge.size() != edge.size();
+    for (int by = 1; by < bh - 1; ++by)  // border blocks have no outer neighbour: not checked
+        for (int bx = 1; bx < bw - 1; ++bx) {
+            int b = by * bw + bx;
+            double in;
+            int sides;
+            edge[b] = float(block_edges(px, bx * kMb, by * kMb, &in, &sides));
+            hit[b] = !skip && sides >= 3 && edge[b] >= kEdgeMin && edge[b] >= (err ? kEdgeRatioErr : kEdgeRatio) * (in + 2) &&
+                     p.mb_edge[b] * 2 < edge[b];
+        }
+    p.mb_edge.swap(edge);
+    int best = 0;
+    std::vector<int> todo;
+    for (int s = 0; s < n; ++s) {
+        if (!hit[s]) continue;
+        int size = 0;
+        hit[s] = 0, todo.push_back(s);
+        while (!todo.empty()) {
+            int b = todo.back();
+            todo.pop_back(), ++size;
+            for (int nb : {b - 1, b + 1, b - bw, b + bw})
+                if (nb >= 0 && nb < n && hit[nb] && (nb / bw == b / bw || nb % bw == b % bw)) hit[nb] = 0, todo.push_back(nb);
+        }
+        best = std::max(best, size);
+    }
+    return 100.0 * best * kMb * kMb / (double(w) * h);
+}
+
+// Video frame pixels: thumbnails/cuts, colour bars, active picture, macroblocking.
 void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(AVPixelFormat(f->format));
     if (!planar_yuv(desc)) return;  // ponytail: packed/RGB/big-endian formats skip pixel checks
@@ -279,7 +338,8 @@ void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     double t = f->pts * av_q2d(av_buffersink_get_time_base(p.sink)) - start;
     p.depth = desc->comp[0].depth;
     auto th = thumb(px, w, h, p);
-    if (const char* v = meta(f, "lavfi.scd.time"); v && p.frames) d.cuts.push_back({num(v, start), p.prev_thumb, th});
+    const char* cut = meta(f, "lavfi.scd.time");
+    if (cut && p.frames) d.cuts.push_back({num(cut, start), p.prev_thumb, th});
     p.prev_thumb = th;
     ++p.frames;
 
@@ -288,6 +348,12 @@ void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     if (!bar && p.colorbar_open) {
         d.colorbar.push_back({*p.colorbar_open, t});
         p.colorbar_open.reset();
+    }
+    bool mb = macroblock(px, w, h, cut, t - p.err_t <= kErrWindowS, p) >= p.mb_area;
+    if (mb && !p.mb_open) p.mb_open = t;
+    if (!mb && p.mb_open) {
+        d.macroblock.push_back({*p.mb_open, t});
+        p.mb_open.reset();
     }
     grow_crop(px, w, h, d);
     d.width = w, d.height = h;
@@ -437,9 +503,11 @@ void receive(Pipe& p, AVFrame* frame, AVFrame* out, double start, const Template
             p.last_end = std::max(p.last_end, (frame->best_effort_timestamp + frame->duration) * tb - start);
         if (p.video()) {
             if ((frame->decode_error_flags || (frame->flags & AV_FRAME_FLAG_CORRUPT)) &&
-                frame->best_effort_timestamp != AV_NOPTS_VALUE)
+                frame->best_effort_timestamp != AV_NOPTS_VALUE) {
+                p.err_t = frame->best_effort_timestamp * tb - start;
                 add_error(d, frame->best_effort_timestamp * tb - start, -1, "확정",
                           std::string(p.dec->codec->name) + ": frame" + error_flags(frame->decode_error_flags));
+            }
         } else if (frame->best_effort_timestamp != AV_NOPTS_VALUE) {
             inspect_audio(p, frame, frame->best_effort_timestamp * tb - start, std::pow(10.0, tp.clip_dbfs / 20),
                           tp.clip_samples, d);
@@ -526,6 +594,7 @@ Detections analyze(const std::string& path, const Template& t) {
         p->filters = "[in]asplit[a][b];[a]silencedetect=n=" + std::to_string(t.silence_db) +
                      "dB:d=0:m=1[out];[b]ebur128=peak=true:metadata=1[loud]";
         // "with silence" options need the short silences too.
+        p->mb_area = t.mb_area_pct;
         p->silence_min = t.black_with_silence || t.freeze_with_silence ? 0 : t.silence_s;
         p->ch_offset = d.audio_channels;
         p->open_decoder();
@@ -566,6 +635,7 @@ Detections analyze(const std::string& path, const Template& t) {
         if (p->black_open) d.black.push_back({*p->black_open, kOpen});
         if (p->freeze_open) d.freeze.push_back({*p->freeze_open, kOpen});
         if (p->colorbar_open) d.colorbar.push_back({*p->colorbar_open, kOpen});
+        if (p->mb_open) d.macroblock.push_back({*p->mb_open, kOpen});
         for (auto& [ch, s] : p->silence_open) d.silence.push_back({s, kOpen, ch + p->ch_offset});
         for (size_t c = 0; c < p->runs.size(); ++c)
             if (p->runs[c].n >= t.clip_samples)

@@ -75,6 +75,7 @@ std::optional<Template> load_template(const std::string& s, std::string* err) {
             else if (key == "silence_db" && is_num) t.silence_db = v;
             else if (key == "short_scene_frames" && is_num) t.short_scene_frames = int(v);
             else if (key == "center_tol" && is_num) t.center_tol = v;
+            else if (key == "mb_area_pct" && is_num) t.mb_area_pct = v;
             else if (key == "clip_dbfs" && is_num) t.clip_dbfs = v;
             else if (key == "clip_samples" && is_num) t.clip_samples = int(v);
             else if (key == "black_with_silence" && is_bool) t.black_with_silence = sv == "true";
