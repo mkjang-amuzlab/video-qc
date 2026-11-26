@@ -319,6 +319,107 @@ void decode_diag(const std::string& path, ProbeResult& r) {
     r.findings.insert(r.findings.end(), f.begin(), f.end());
 }
 
+// ---- MXF (D30/D31) ----
+
+// Partition pack key (13 bytes; byte 13: 0x02 header, 0x03 body, 0x04 footer) and Random Index Pack key.
+const uint8_t kPart[] = {0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0D, 0x01, 0x02, 0x01, 0x01};
+const uint8_t kRip[] = {0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0D, 0x01, 0x02, 0x01, 0x01, 0x11, 0x01, 0x00};
+
+void mxf_diag(const std::string& path, long long size, const std::vector<uint8_t>& head, ProbeResult& r) {
+    auto it = std::search(head.begin(), head.end(), kPart, kPart + sizeof kPart);
+    long long pos = it - head.begin();
+    if (it == head.end() || pos + 14 > (long long)head.size() || head[pos + 13] != 0x02) {
+        r.findings.push_back({"D30", "MXF 헤더 파티션 없음", it == head.end() ? -1 : pos, A::Stop});
+        return;
+    }
+    // ponytail: walks every KLV with one seek each; fine for files up to a few GB, read in blocks if slow.
+    std::ifstream f(path, std::ios::binary);
+    bool footer = false;
+    long long bad = -1;
+    std::string why;
+    uint8_t k[25];
+    while (pos < size) {
+        f.clear();
+        f.seekg(pos);
+        f.read(reinterpret_cast<char*>(k), sizeof k);
+        size_t got = f.gcount();
+        int ll = got >= 17 ? (k[16] < 0x80 ? 1 : 1 + (k[16] & 0x7F)) : 0;
+        if (got < 17 || ll > 9 || (int)got < 16 + ll) { bad = pos, why = "마지막 KLV 헤더가 잘림"; break; }
+        if (std::memcmp(k, kPart, 4)) { bad = pos, why = "KLV 키가 아님 (구조 깨짐)"; break; }
+        if (!std::memcmp(k, kPart, sizeof kPart) && k[13] == 0x04) footer = true;
+        uint64_t len = ll == 1 ? k[16] : 0;
+        for (int i = 1; i < ll; ++i) len = len << 8 | k[16 + i];
+        if (len > uint64_t(size - pos)) { bad = pos, why = "마지막 KLV 길이가 파일 끝을 넘음"; break; }
+        pos += 16 + ll + (long long)len;
+    }
+    bool rip = false;
+    if (size >= 20) {
+        uint8_t t[4];
+        f.clear();
+        f.seekg(size - 4);
+        f.read(reinterpret_cast<char*>(t), 4);
+        long long n = be32(t);
+        uint8_t key[16];
+        if (n >= 20 && n <= size) {
+            f.seekg(size - n);
+            f.read(reinterpret_cast<char*>(key), 16);
+            rip = f.gcount() == 16 && !std::memcmp(key, kRip, 16);
+        }
+    }
+    std::string tail = footer || rip ? "" : " (Footer 파티션·RIP 없음)";
+    if (bad >= 0)
+        r.findings.push_back({"D31", "MXF 잘림: " + why + tail, bad, A::Partial});
+    else if (!tail.empty())
+        r.findings.push_back({"D31", "MXF Footer 파티션·RIP 없음 (기록 미완료 추정)", -1, A::Warn});
+}
+
+// ---- PS (D40) ----
+
+void ps_diag(long long size, const std::vector<uint8_t>& head, ProbeResult& r) {
+    static const uint8_t pack[] = {0x00, 0x00, 0x01, 0xBA};
+    int n = 0;
+    for (auto it = head.begin(); n < 2 && (it = std::search(it, head.end(), pack, pack + 4)) != head.end(); ++it) ++n;
+    if (n < 2 && size > 64 * 1024)
+        r.findings.push_back({"D40", "PS pack header 반복 없음 (앞 4 MB에 00 00 01 BA가 1개)", -1, A::Partial});
+}
+
+// ---- HLS (D50): playlist syntax, segment files, encryption ----
+
+void hls_diag(const std::string& path, ProbeResult& r) {
+    std::ifstream f(path);
+    std::string line, dir = path.substr(0, path.find_last_of("/\\") + 1), missing;
+    bool target = false, master = false, want_uri = false;
+    int segs = 0, lost = 0, ln = 0;
+    auto syntax = [&](const std::string& m) { r.findings.push_back({"D50", "플레이리스트 문법 오류 " + std::to_string(ln) + "행: " + m, -1, A::Warn}); };
+    while (std::getline(f, line)) {
+        ++ln;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        if (line[0] == '#') {
+            bool inf = line.rfind("#EXTINF:", 0) == 0, var = line.rfind("#EXT-X-STREAM-INF:", 0) == 0;
+            if ((inf || var) && want_uri) syntax("태그 뒤 URI 없음");
+            if (inf || var) want_uri = true, master |= var;
+            if (line.rfind("#EXT-X-TARGETDURATION:", 0) == 0) target = true;
+            if (line.rfind("#EXT-X-KEY:", 0) == 0 && line.find("METHOD=NONE") == std::string::npos)
+                r.findings.push_back({"D50", "EXT-X-KEY 암호화 (" + std::to_string(ln) + "행)", -1, A::Stop});
+            continue;
+        }
+        if (!want_uri) syntax("#EXTINF 없는 URI");
+        want_uri = false;
+        ++segs;
+        if (line.find("://") != std::string::npos) continue;  // ponytail: remote segments are not fetched
+        std::string file = line.substr(0, line.find('?'));
+        if (file[0] != '/' && !(file.size() > 1 && file[1] == ':')) file = dir + file;
+        if (!std::ifstream(file)) lost++, missing = missing.empty() ? line : missing;
+    }
+    if (want_uri) syntax("마지막 태그 뒤 URI 없음");
+    if (segs && !master && !target) syntax("#EXT-X-TARGETDURATION 없음");
+    if (!segs) r.findings.push_back({"D50", "세그먼트·변형 스트림 없음", -1, A::Stop});
+    if (lost)
+        r.findings.push_back({"D50", "세그먼트 파일 없음 " + std::to_string(lost) + "/" + std::to_string(segs) + "개 (첫 번째: " + missing + ")",
+                              -1, lost == segs ? A::Stop : A::Partial});
+}
+
 }  // namespace
 
 bool ProbeResult::stop() const {
@@ -359,7 +460,9 @@ ProbeResult probe(const std::string& path) {
     }
     if (r.format == "ts" || r.format == "m2ts") ts_diag(path, size, r);
     if (r.format == "mp4") mp4_diag(path, size, r);
-    // ponytail: MXF (D30/D31), PS (D40), HLS (D50) structure checks deferred; HLS is not decoded here.
+    if (r.format == "mxf") mxf_diag(path, size, head, r);
+    if (r.format == "ps") ps_diag(size, head, r);
+    if (r.format == "hls") hls_diag(path, r);  // HLS segments are not decoded here
     if (!r.stop() && r.format != "hls") decode_diag(path, r);
     return r;
 }

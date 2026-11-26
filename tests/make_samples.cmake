@@ -114,3 +114,7 @@ sample(pat1s.ts -f lavfi -i testsrc=${V}:d=4 -f lavfi -i sine=f=1000:sample_rate
 sample(cbr.ts -f lavfi -i testsrc=${V}:d=3 ${TONE3} ${ENC} -b:v 500k -muxrate 2000000)
 sample(clean.mp4 -f lavfi -i testsrc=${V}:d=3 ${TONE3}
   -c:v libopenh264 -b:v 1M -pix_fmt yuv420p -c:a aac -ac 2 -movflags +faststart -f mp4)
+# 102-D MXF/PS: MPEG-2 OP1a MXF (footer + RIP written by the muxer) and an MPEG-2 program stream.
+sample(clean.mxf -f lavfi -i testsrc=s=320x240:r=25:d=3 ${TONE3}
+  -c:v mpeg2video -b:v 2M -pix_fmt yuv420p -c:a pcm_s16le -ar 48000 -f mxf)
+sample(clean.mpg -f lavfi -i testsrc=${V}:d=3 ${TONE3} -c:v mpeg2video -b:v 2M -c:a mp2 -f mpeg)

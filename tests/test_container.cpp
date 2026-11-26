@@ -162,5 +162,40 @@ int main() {
     auto p10 = probe(S("corrupt.ts"));
     assert(has(p10, "D10") && !p10.stop());
 
+    // ---- MXF: clean, cut at 60 % (D31), header partition turned into a body partition (D30) ----
+    auto pmx = probe(S("clean.mxf"));
+    assert(pmx.format == "mxf" && pmx.findings.empty());
+    Bytes mxf = load(S("clean.mxf"));
+    Bytes mcut(mxf.begin(), mxf.begin() + mxf.size() * 6 / 10);
+    auto p31 = probe(save("cut.mxf", mcut));
+    assert(has(p31, "D31") && !p31.stop());
+    mxf[13] = 0x03;
+    auto p30 = probe(save("nohead.mxf", mxf));
+    assert(has(p30, "D30") && p30.stop());
+
+    // ---- PS: clean MPEG-2 PS, then one pack header followed by noise (D40) ----
+    auto pps = probe(S("clean.mpg"));
+    assert(pps.format == "ps" && !has(pps, "D40"));
+    Bytes noise(100000);
+    std::mt19937 rng7(7);
+    for (auto& c : noise) c = uint8_t(rng7());
+    noise[0] = 0, noise[1] = 0, noise[2] = 1, noise[3] = 0xBA;
+    assert(has(probe(save("onepack.mpg", noise)), "D40"));
+
+    // ---- HLS: absolute segment paths; missing segment, encryption, missing URI ----
+    auto m3u8 = [&](const char* name, const std::string& body) {
+        std::string p = std::string(TMP_DIR) + "/" + name;
+        std::ofstream(p) << "#EXTM3U\n#EXT-X-TARGETDURATION:10\n" << body;
+        return probe(p);
+    };
+    std::string seg = "#EXTINF:3,\n" + S("motion.ts") + "\n";
+    auto hok = m3u8("ok.m3u8", seg + "#EXT-X-ENDLIST\n");
+    assert(hok.format == "hls" && hok.findings.empty());
+    auto hmiss = m3u8("miss.m3u8", seg + "#EXTINF:3,\nnope.ts\n");
+    assert(has(hmiss, "D50") && !hmiss.stop());
+    assert(m3u8("key.m3u8", "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n" + seg).stop());
+    auto huri = m3u8("nouri.m3u8", seg + "#EXTINF:3,\n");
+    assert(has(huri, "D50") && !huri.stop());
+
     std::puts("test_container OK");
 }
