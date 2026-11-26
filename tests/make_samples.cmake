@@ -84,3 +84,25 @@ if(NOT EXISTS "${OUT}/corrupt.ts")
     message(FATAL_ERROR "corrupt.ts failed")
   endif()
 endif()
+
+# --- track A2 ---
+set(SINE5 -f lavfi -i sine=f=1000:sample_rate=48000:d=5)
+sample(smptebars.ts
+  -f lavfi -i testsrc=${V}:d=2 -f lavfi -i smptebars=${V}:d=1 -f lavfi -i testsrc=${V}:d=2 ${SINE5}
+  -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
+sample(ebubars10.mov -f lavfi -i pal75bars=s=320x240:r=25:d=1 -c:v prores_ks -pix_fmt yuv422p10le)
+# blue 1 s / red 5 frames / yellow 1 s (green has the same luma as red: scdet would miss it): short scene. blue / red 2 frames / blue: flash.
+sample(short_scene.ts
+  -f lavfi -i color=c=blue:${V}:d=1 -f lavfi -i color=c=red:${V},trim=end_frame=5 -f lavfi -i color=c=yellow:${V}:d=1
+  -f lavfi -i sine=f=1000:sample_rate=48000:d=2
+  -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
+sample(flash.ts
+  -f lavfi -i color=c=blue:${V}:d=1 -f lavfi -i color=c=red:${V},trim=end_frame=2 -f lavfi -i color=c=blue:${V}:d=1
+  -f lavfi -i sine=f=1000:sample_rate=48000:d=2
+  -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
+# 200x200 picture padded to 320x240: 20 px left, 100 px right.
+sample(offcenter.ts -f lavfi -i testsrc=s=200x200:r=30000/1001:d=2,pad=320:240:20:20:black ${SINE5} -shortest ${ENC})
+# 1 s clean sine, then 0.1 s at 1.5x full scale: s16 flat tops.
+sample(clip.wav
+  -f lavfi -i sine=f=100:sample_rate=48000:d=1 -f lavfi -i "aevalsrc=1.5*sin(2*PI*100*t):s=48000:d=0.1"
+  -filter_complex [0:a][1:a]concat=n=2:v=0:a=1[a] -map [a] -c:a pcm_s16le)

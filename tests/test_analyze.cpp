@@ -73,6 +73,32 @@ int main() {
     auto tai = judge(ta.silence, O.silence_s, ta.duration);
     assert(ta.audio_channels == 4 && tai.size() == 2 && tai[0].channel >= 2 && tai[1].channel >= 2);
 
+    // 4012 colour bars: SMPTE in the middle second, EBU 10-bit 4:2:2 throughout; none in testsrc
+    auto cb = analyze(S("smptebars.ts"), O);
+    assert(cb.colorbar.size() == 1 && near(cb.colorbar[0].start, 2.0) && near(cb.colorbar[0].end, 3.0));
+    assert(analyze(S("ebubars10.mov"), O).colorbar.size() == 1);
+    assert(m.colorbar.empty() && m.clips.empty() && m.decode_errors.empty());
+
+    // 4022: 5-frame scene -> 1 instance; 2-frame flash back to the same picture -> none
+    auto ss = analyze(S("short_scene.ts"), O);
+    assert(short_scenes(ss.cuts, ss.fps, O.short_scene_frames).size() == 1);
+    auto fl = analyze(S("flash.ts"), O);
+    assert(fl.cuts.size() == 2 && short_scenes(fl.cuts, fl.fps, O.short_scene_frames).empty());
+
+    // 4023: 200x200 picture at (20,20) in 320x240 -> not centred; full frame -> centred
+    assert(not_centered(analyze(S("offcenter.ts"), O), O.center_tol).size() == 1);
+    assert(not_centered(m, O.center_tol).empty());
+
+    // 6001: 1.5x sine clipped by s16 from 1.0 s on channel 0, values stuck at full scale
+    auto cl = analyze(S("clip.wav"), O);
+    assert(!cl.clips.empty() && cl.clips[0].channel == 0 && near(cl.clips[0].start, 1.0, 0.02) && cl.clips[0].same_value);
+
+    // 103: damaged packets are reported; 101 summary rows
+    assert(!analyze(S("corrupt.ts"), O).decode_errors.empty());
+    bool gop = false, loud = false;
+    for (auto& [k, v] : d.summary) gop |= k == "gop", loud |= k.rfind("loudness", 0) == 0;
+    assert(gop && loud);
+
     bool threw = false;
     try { analyze(S("missing.ts"), O); } catch (const std::runtime_error&) { threw = true; }
     assert(threw);
