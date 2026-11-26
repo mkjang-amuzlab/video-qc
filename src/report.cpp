@@ -31,7 +31,7 @@ std::string fmt(const char* f, double v) {
 }  // namespace
 
 std::string to_json(const std::string& file, const Template& t, const Detections& d,
-                    const std::vector<ItemResult>& items) {
+                    const std::vector<ItemResult>& items, const std::vector<Section>& sections) {
     std::string j = "{\n  \"file\": " + quote(file) + ",\n  \"template\": " + quote(t.name) +
                     ",\n  \"duration_s\": " + fmt("%.3f", d.duration) + ",\n  \"fps\": " + fmt("%.3f", d.fps) +
                     ",\n  \"items\": [";
@@ -39,7 +39,7 @@ std::string to_json(const std::string& file, const Template& t, const Detections
         const auto& it = items[i];
         j += i ? ",\n" : "\n";
         j += "    {\"id\": " + quote(it.id) + ", \"name\": " + quote(it.name) + ", \"status\": " +
-             (it.instances.empty() ? "\"OK\"" : "\"ERROR\"") + ", \"truncated\": " +
+             (it.na ? "\"N/A\"" : it.instances.empty() ? "\"OK\"" : "\"ERROR\"") + ", \"truncated\": " +
              (it.truncated ? "true" : "false") + ", \"instances\": [";
         for (size_t k = 0; k < it.instances.size(); ++k) {
             const auto& x = it.instances[k];
@@ -48,9 +48,21 @@ std::string to_json(const std::string& file, const Template& t, const Detections
             j += "      {\"start_s\": " + fmt("%.3f", x.start) + ", \"end_s\": " + fmt("%.3f", x.end) +
                  ", \"start_frame\": " + std::to_string(sf) + ", \"end_frame\": " + std::to_string(ef) +
                  ", \"frames\": " + std::to_string(ef - sf) +
-                 ", \"channel\": " + (x.channel < 0 ? "null" : std::to_string(x.channel)) + "}";
+                 ", \"channel\": " + (x.channel == -2 ? "\"all\"" : x.channel < 0 ? "null" : std::to_string(x.channel));
+            if (x.pos >= 0) j += ", \"pos\": " + std::to_string(x.pos);
+            if (!x.note.empty()) j += ", \"note\": " + quote(x.note);
+            j += "}";
         }
         j += it.instances.empty() ? "]}" : "\n    ]}";
     }
-    return j + "\n  ]\n}\n";
+    j += "\n  ],\n  \"sections\": [";
+    for (size_t i = 0; i < sections.size(); ++i) {
+        const auto& s = sections[i];
+        j += std::string(i ? "," : "") + "\n    {\"id\": " + quote(s.id) + ", \"title\": " + quote(s.title) +
+             ", \"rows\": [";
+        for (size_t k = 0; k < s.rows.size(); ++k)
+            j += std::string(k ? ", " : "") + "[" + quote(s.rows[k].first) + ", " + quote(s.rows[k].second) + "]";
+        j += "]}";
+    }
+    return j + (sections.empty() ? "]\n}\n" : "\n  ]\n}\n");
 }
