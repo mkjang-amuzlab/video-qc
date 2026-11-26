@@ -22,7 +22,7 @@ int main() {
 
     auto d = analyze(S("black5.ts"), O);
     assert(judge(d.black, O.black_s, d.duration).size() == 1);
-    assert(near(d.black[0].start, 2.0) && near(d.black[0].end, 7.0));  // TS start offset removed
+    assert(near(d.black[0].start, 2.002, 0.01) && near(d.black[0].end, 7.007, 0.01));  // TS start offset removed
     assert(near(d.fps, 29.97, 0.01));
 
     auto b3 = analyze(S("black3.ts"), O);

@@ -10,7 +10,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavfilter libavutil libswresample)
 find_program(FFMPEG_EXE ffmpeg REQUIRED)
 
-add_library(vqa_core STATIC src/tmpl.cpp src/rules.cpp src/analyze.cpp)
+add_library(vqa_core STATIC src/tmpl.cpp src/rules.cpp src/analyze.cpp src/report.cpp)
 target_include_directories(vqa_core PUBLIC src)
 target_link_libraries(vqa_core PUBLIC PkgConfig::FFMPEG)
 
@@ -33,3 +33,7 @@ target_link_libraries(test_analyze PRIVATE vqa_core)
 target_compile_definitions(test_analyze PRIVATE SAMPLES_DIR="${SAMPLES_DIR}")
 add_test(NAME analyze COMMAND test_analyze)
 set_tests_properties(analyze PROPERTIES FIXTURES_REQUIRED samples)
+
+add_test(NAME e2e COMMAND ${CMAKE_COMMAND} -DVQA=$<TARGET_FILE:vqa> -DS=${SAMPLES_DIR} -DTMP=${CMAKE_BINARY_DIR}
+         -P ${CMAKE_SOURCE_DIR}/tests/e2e.cmake)
+set_tests_properties(e2e PROPERTIES FIXTURES_REQUIRED samples)

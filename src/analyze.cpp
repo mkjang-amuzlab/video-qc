@@ -169,11 +169,16 @@ Detections analyze(const std::string& path, const Template& t) {
         throw std::runtime_error(path + ": " + av_err(e));
 
     Detections d;
-    double start = fmt->start_time == AV_NOPTS_VALUE ? 0 : double(fmt->start_time) / AV_TIME_BASE;
-    if (fmt->duration != AV_NOPTS_VALUE) d.duration = double(fmt->duration) / AV_TIME_BASE;
+    // Time origin: first video PTS (so frame numbers are exact), else container start.
+    double file_start = fmt->start_time == AV_NOPTS_VALUE ? 0 : double(fmt->start_time) / AV_TIME_BASE;
+    double start = file_start;
+    int vi = av_find_best_stream(fmt.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (vi >= 0 && fmt->streams[vi]->start_time != AV_NOPTS_VALUE)
+        start = fmt->streams[vi]->start_time * av_q2d(fmt->streams[vi]->time_base);
+    if (fmt->duration != AV_NOPTS_VALUE) d.duration = file_start + double(fmt->duration) / AV_TIME_BASE - start;
 
     std::map<int, std::unique_ptr<Pipe>> pipes;  // stream index -> pipe
-    if (int vi = av_find_best_stream(fmt.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0); vi >= 0) {
+    if (vi >= 0) {
         auto p = std::make_unique<Pipe>();
         p->st = fmt->streams[vi];
         p->filters = "blackdetect=d=0:pic_th=0.95:pix_th=0,freezedetect=n=-60dB:d=0";
