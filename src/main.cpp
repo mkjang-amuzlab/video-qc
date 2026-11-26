@@ -21,7 +21,7 @@ static int usage() {
     std::fprintf(stderr,
                  "usage: vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] "
                   "[--html report.html] [--pvq <model_dir>]\n");
-    return 2;
+    return 2;  // exit codes: 0 report written, 2 usage/IO error, 3 unsupported format
 }
 
 static bool write(const std::string& path, const std::string& text) {
@@ -61,6 +61,10 @@ int main(int argc, char** argv) {
     PvqResult pq;
     try {
         pr = probe(input);
+        if (pr.unsupported()) {
+            std::fprintf(stderr, "vqa: 미지원 포맷 (%s). 지원: TS, M2TS, MP4/MOV, MXF, PS, HLS\n", pr.format.c_str());
+            return 3;
+        }
         if (pr.format == "ts" || pr.format == "m2ts") ts = ts_check(input);
         // 102 stop: the file cannot be analysed; every quality item is N/A
         if (!pr.stop()) d = analyze(input, *t);

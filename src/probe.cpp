@@ -350,6 +350,7 @@ ProbeResult probe(const std::string& path) {
         r.findings.push_back({"D02", std::string("형식 불명 (매직 바이트 불일치)") + (zeros ? ", 앞부분 0x00: 전송 미완료 추정" : ""), 0, A::Stop});
         return r;
     }
+    if (r.unsupported()) return r;  // rejected by the CLI; skip the costly diagnostics
     size_t slash = path.find_last_of("/\\"), dot = path.find_last_of('.');
     if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
         const char* ok = ext_formats(path.substr(dot + 1));

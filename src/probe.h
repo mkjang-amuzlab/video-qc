@@ -16,6 +16,7 @@ struct ProbeResult {
     std::string format;  // ts, m2ts, mp4, mxf, ps, hls, wav, avi, mkv, or "" (unknown)
     std::vector<Finding> findings;
     bool stop() const;
+    bool unsupported() const { return format == "wav" || format == "avi" || format == "mkv"; }
 };
 
 // Throws std::runtime_error if the file cannot be opened.
