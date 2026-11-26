@@ -6,7 +6,7 @@
 
 **Architecture:** FFmpeg C API로 영상·오디오를 한 번 디코딩하고, 필터(blackdetect·freezedetect·silencedetect)는 `d=0`으로 검출만 함. 지속 시간 판정은 규칙 엔진이 템플릿 값으로 따로 함(검출과 판정 분리). 규칙 엔진은 FFmpeg에 의존하지 않는 순수 코드라 단위 테스트로 고정함.
 
-**Tech Stack:** C++17, CMake + Ninja, GCC (WSL2 Ubuntu 24.04), FFmpeg 6.1.1 (Ubuntu `libav*-dev` 패키지, pkg-config), CTest + assert 기반 테스트(프레임워크 없음).
+**Tech Stack:** C++17, CMake + Ninja, GCC (Docker `vqa-dev` 이미지, Ubuntu 24.04), FFmpeg 9.1 소스 빌드(LGPL, `/opt/ffmpeg`, pkg-config), CTest + assert 기반 테스트(프레임워크 없음).
 
 **Spec:** `check_items_summary.md`(3장 검출과 판정 분리, 4002.001·4002.003·6002, 7·8장), `research_check_items.md`(1.1 템플릿 값, 1.2 Job 59 정답 데이터)
 
@@ -26,9 +26,9 @@
 
 ## Global Constraints
 
-- 언어 C++17, 빌드 CMake ≥ 3.20 + Ninja. 개발·대상 OS는 Linux(WSL2 Ubuntu 24.04, GCC). 소스는 `/mnt/d/dev/VideoQualityAssessment`에 두고 WSL 안에서 빌드함.
+- 언어 C++17, 빌드 CMake ≥ 3.20 + Ninja. 개발·대상 OS는 Linux. 빌드·테스트는 빌드 서버(192.168.0.246)의 Docker 컨테이너(`Dockerfile`)에서 함. 로컬에서 `./dev.sh`를 실행하면 소스를 서버 `~/vqa`로 보내고 컨테이너 안에서 아래 명령을 돌림.
 - 빌드·테스트 명령(모든 작업 공통): `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest --test-dir build --output-on-failure`
-- FFmpeg는 libav* C API로만 사용함. 납품 빌드는 LGPL FFmpeg 필요(Ubuntu 패키지는 GPL 빌드라 개발용으로만 사용). GPL 전용 필터·코덱 사용 금지.
+- FFmpeg는 libav* C API로만 사용함. 이미지의 FFmpeg는 `--enable-gpl` 없이 빌드한 LGPL이라 납품에도 같은 구성을 씀. GPL 전용 필터·코덱(x264 등) 사용 금지. 테스트 샘플의 H.264 인코딩은 OpenH264(`libopenh264`)로 함.
 - CPU 전용. GPU 의존 금지.
 - 템플릿 값 (판정은 "초과(>)"):
   - `AMUZ_ORIGIN`: 블랙 4000 ms, 정지 6000 ms, 무음 6000 ms / −70 dB
@@ -78,7 +78,7 @@ tests/e2e.cmake           vqa 실행 후 JSON 확인
 - [ ] **Step 1:** `git init`, `.gitignore`에 `build/`, `tests/samples/` 추가.
 - [ ] **Step 2:** `CMakeLists.txt` 작성. `pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavfilter libavutil libswresample)`, `enable_testing()`, `-Wall -Wextra`.
 - [ ] **Step 3:** `main.cpp`: `vqa --version`이 `vqa 0.1.0 (FFmpeg <av_version_info()>)`를 출력.
-- [ ] **Step 4:** 빌드 후 `build/vqa --version` → `6.1` 포함 출력.
+- [ ] **Step 4:** 빌드 후 `./dev.sh build/vqa --version` → `9.1` 포함 출력.
 - [ ] **Step 5:** Commit `chore: CMake skeleton linking FFmpeg`.
 
 ### Task 2: 템플릿과 규칙 엔진
