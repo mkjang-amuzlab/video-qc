@@ -37,3 +37,11 @@ set_tests_properties(analyze PROPERTIES FIXTURES_REQUIRED samples)
 add_test(NAME e2e COMMAND ${CMAKE_COMMAND} -DVQA=$<TARGET_FILE:vqa> -DS=${SAMPLES_DIR} -DTMP=${CMAKE_BINARY_DIR}
          -P ${CMAKE_SOURCE_DIR}/tests/e2e.cmake)
 set_tests_properties(e2e PROPERTIES FIXTURES_REQUIRED samples)
+
+# Track B: 102 Quick Scan / 102-D diagnosis, 300 TS container checks.
+target_sources(vqa_core PRIVATE src/probe.cpp src/ts_check.cpp)
+add_executable(test_container tests/test_container.cpp)
+target_link_libraries(test_container PRIVATE vqa_core)
+target_compile_definitions(test_container PRIVATE SAMPLES_DIR="${SAMPLES_DIR}" TMP_DIR="${CMAKE_BINARY_DIR}")
+add_test(NAME container COMMAND test_container)
+set_tests_properties(container PROPERTIES FIXTURES_REQUIRED samples)

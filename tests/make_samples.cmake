@@ -106,3 +106,11 @@ sample(offcenter.ts -f lavfi -i testsrc=s=200x200:r=30000/1001:d=2,pad=320:240:2
 sample(clip.wav
   -f lavfi -i sine=f=100:sample_rate=48000:d=1 -f lavfi -i "aevalsrc=1.5*sin(2*PI*100*t):s=48000:d=0.1"
   -filter_complex [0:a][1:a]concat=n=2:v=0:a=1[a] -map [a] -c:a pcm_s16le)
+# Track B (container checks): PCR every 200 ms, PAT/PMT every 1 s (long GOP so keyframes don't force PAT),
+# CBR with null packets, and a faststart MP4.
+set(TONE3 -f lavfi -i sine=f=1000:sample_rate=48000:d=3)
+sample(pcr200.ts -f lavfi -i testsrc=${V}:d=3 ${TONE3} ${ENC} -pcr_period 200)
+sample(pat1s.ts -f lavfi -i testsrc=${V}:d=4 -f lavfi -i sine=f=1000:sample_rate=48000:d=4 ${ENC} -g 300 -pat_period 1)
+sample(cbr.ts -f lavfi -i testsrc=${V}:d=3 ${TONE3} ${ENC} -b:v 500k -muxrate 2000000)
+sample(clean.mp4 -f lavfi -i testsrc=${V}:d=3 ${TONE3}
+  -c:v libopenh264 -b:v 1M -pix_fmt yuv420p -c:a aac -ac 2 -movflags +faststart -f mp4)
