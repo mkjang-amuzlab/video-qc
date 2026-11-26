@@ -69,6 +69,10 @@ int main() {
     for (auto& x : lci) ch5 |= x.channel == 5 && near(x.start, 5.0, 0.1);
     assert(ch5);
 
+    auto ta = analyze(S("two_audio.ts"), O);
+    auto tai = judge(ta.silence, O.silence_s, ta.duration);
+    assert(ta.audio_channels == 4 && tai.size() == 2 && tai[0].channel >= 2 && tai[1].channel >= 2);
+
     bool threw = false;
     try { analyze(S("missing.ts"), O); } catch (const std::runtime_error&) { threw = true; }
     assert(threw);

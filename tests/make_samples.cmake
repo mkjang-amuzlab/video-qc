@@ -61,6 +61,12 @@ sample(silence_eof.ts
   -f lavfi -i testsrc=${V}:d=4
   -f lavfi -i "aevalsrc=exprs='if(gte(t,2),0,${SINE})':s=48000:d=4" -map 0:v -map 1:a ${ENC})
 
+# Two stereo audio streams: the second is silent 2..9 s (report channels 2 and 3).
+sample(two_audio.ts
+  -f lavfi -i testsrc=${V}:d=10 -f lavfi -i sine=f=1000:sample_rate=48000:d=10
+  -f lavfi -i "aevalsrc=exprs='if(between(t,2,9),0,${SINE})':s=48000:d=10"
+  -map 0:v -map 1:a -map 2:a ${ENC})
+
 # Audio layout changes mid-stream: 5 s stereo tone, then 5 s of 5.1 silence (TS byte-concat).
 sample(_layout_a.ts -f lavfi -i testsrc=${V}:d=5 -f lavfi -i sine=f=1000:sample_rate=48000:d=5 ${ENC})
 sample(_layout_b.ts -f lavfi -i testsrc=${V}:d=5 -f lavfi -i aevalsrc=exprs=0|0|0|0|0|0:s=48000:d=5

@@ -35,7 +35,8 @@ struct Pipe {
     std::string args;     // buffer source args the current graph was built with
     double silence_min = 0;  // shorter silences are dropped right away (judge would drop them anyway)
     std::optional<double> black_open, freeze_open;
-    std::map<int, double> silence_open;  // channel -> start
+    std::map<int, double> silence_open;  // channel (within this stream) -> start
+    int ch_offset = 0;                   // first report channel of this audio stream
 
     ~Pipe() {
         avfilter_graph_free(&graph);
@@ -126,7 +127,7 @@ void collect(Pipe& p, const AVFrame* f, double start, Detections& d) {
         int ch = std::atoi(e->key + std::strlen("lavfi.silence_end.")) - 1;
         ends[ch] = num(e->value, start);
         if (auto it = p.silence_open.find(ch); it != p.silence_open.end()) {
-            if (ends[ch] - it->second > p.silence_min) d.silence.push_back({it->second, ends[ch], ch});
+            if (ends[ch] - it->second > p.silence_min) d.silence.push_back({it->second, ends[ch], ch + p.ch_offset});
             p.silence_open.erase(it);
         }
     }
@@ -200,13 +201,17 @@ Detections analyze(const std::string& path, const Template& t) {
         d.fps = av_q2d(av_guess_frame_rate(fmt.get(), p->st, nullptr));
         pipes[vi] = std::move(p);
     }
-    if (int ai = av_find_best_stream(fmt.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0); ai >= 0) {
+    // Every audio stream (MXF often has one mono track per channel); channels are numbered across streams.
+    // ponytail: offsets come from the header layout; a stream that later grows channels overlaps the next one.
+    for (unsigned ai = 0; ai < fmt->nb_streams; ++ai) {
+        if (fmt->streams[ai]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
         auto p = std::make_unique<Pipe>();
         p->st = fmt->streams[ai];
         p->filters = "silencedetect=n=" + std::to_string(t.silence_db) + "dB:d=0:m=1";
         p->silence_min = t.silence_s;
+        p->ch_offset = d.audio_channels;
         p->open_decoder();
-        d.audio_channels = p->st->codecpar->ch_layout.nb_channels;
+        d.audio_channels += p->st->codecpar->ch_layout.nb_channels;
         pipes[ai] = std::move(p);
     }
 
@@ -231,7 +236,7 @@ Detections analyze(const std::string& path, const Template& t) {
         filter(*p, nullptr, out.get(), start, d);
         if (p->black_open) d.black.push_back({*p->black_open, kOpen});
         if (p->freeze_open) d.freeze.push_back({*p->freeze_open, kOpen});
-        for (auto& [ch, s] : p->silence_open) d.silence.push_back({s, kOpen, ch});
+        for (auto& [ch, s] : p->silence_open) d.silence.push_back({s, kOpen, ch + p->ch_offset});
     }
     return d;
 }
