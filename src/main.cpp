@@ -6,9 +6,12 @@
 #include <string>
 
 #include "analyze.h"
+#include "probe.h"
+#include "pvq.h"
 #include "report.h"
 #include "rules.h"
 #include "tmpl.h"
+#include "ts_check.h"
 
 extern "C" {
 #include <libavutil/avutil.h>
@@ -17,7 +20,7 @@ extern "C" {
 static int usage() {
     std::fprintf(stderr,
                  "usage: vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] "
-                 "[--html report.html]\n");
+                  "[--html report.html] [--pvq <model_dir>]\n");
     return 2;
 }
 
@@ -29,14 +32,14 @@ static bool write(const std::string& path, const std::string& text) {
 }
 
 int main(int argc, char** argv) {
-    std::string input, tmpl_name = "AMUZ_ORIGIN", out_path, html_path;
+    std::string input, tmpl_name = "AMUZ_ORIGIN", out_path, html_path, model_dir;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--version") {
             std::printf("vqa %s (FFmpeg %s)\n", VQA_VERSION, av_version_info());
             return 0;
-        } else if ((a == "--template" || a == "--out" || a == "--html") && i + 1 < argc) {
-            (a == "--template" ? tmpl_name : a == "--out" ? out_path : html_path) = argv[++i];
+        } else if ((a == "--template" || a == "--out" || a == "--html" || a == "--pvq") && i + 1 < argc) {
+            (a == "--template" ? tmpl_name : a == "--out" ? out_path : a == "--html" ? html_path : model_dir) = argv[++i];
         } else if (a.rfind("--", 0) == 0 || !input.empty()) {
             return usage();
         } else {
@@ -53,8 +56,16 @@ int main(int argc, char** argv) {
 
     av_log_set_level(AV_LOG_ERROR);
     Detections d;
+    ProbeResult pr;
+    TsResult ts;
+    PvqResult pq;
     try {
-        d = analyze(input, *t);
+        pr = probe(input);
+        if (pr.format == "ts" || pr.format == "m2ts") ts = ts_check(input);
+        // 102 stop: the file cannot be analysed; every quality item is N/A
+        if (!pr.stop()) d = analyze(input, *t);
+        // ponytail: 4024 costs ~1 s CPU per sampled frame, so it runs only on request
+        if (!pr.stop() && !model_dir.empty()) pq = pvq_scores(input, model_dir);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "vqa: %s\n", e.what());
         return 2;
@@ -83,9 +94,16 @@ int main(int argc, char** argv) {
         make_item("6001", "Clipping", clips),
         make_item("6002", "Silence",
                   merge_all_channels(judge(d.silence, t->silence_s, end), judge(silent, t->silence_s, end))),
+        pvq_item(pq, end),
     };
     items[6].na = items[7].na = !audio;
-    std::vector<Section> sections = {{"101", "Stream Summary", d.summary}};
+    if (pr.stop())
+        for (auto& it : items) it.na = true;
+    items.insert(items.begin(), probe_item(pr));
+    items.insert(items.end(), ts.items.begin(), ts.items.end());
+    std::vector<Section> sections = {probe_section(pr), {"101", "Stream Summary", d.summary}};
+    if (ts.packet_size) sections.push_back(ts.info);
+    if (!pq.samples.empty()) sections.push_back(pvq_section(pq));
 
     if (!html_path.empty() && !write(html_path, to_html(input, *t, d, items, sections))) return 2;
     std::string json = to_json(input, *t, d, items, sections);

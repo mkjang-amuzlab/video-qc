@@ -21,7 +21,7 @@ int main() {
     auto s = judge({{5, 12, 1}, {0, 8, 0}}, 6.0, 20.0);
     assert(s.size() == 2 && s[0].channel == 0 && s[1].channel == 1);
     // cap at 100
-    std::vector<Instance> many(150, Instance{0, 1, -1});
+    std::vector<Instance> many(150, Instance{0, 1, -1, -1, {}});
     auto it = make_item("4002.001", "Black", many);
     assert(it.instances.size() == 100 && it.truncated);
     assert(!make_item("6002", "Silence", {}).truncated);
