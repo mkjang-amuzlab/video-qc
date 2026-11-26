@@ -43,3 +43,13 @@ has("${err}" "no_such_file.ts")
 
 run("${S}/black5.ts" --template NOPE)
 expect("unknown template must exit 2" rc EQUAL 2)
+
+# Template from a JSON file: 0.5 s black threshold flags black3's 3 s black under any name.
+file(WRITE "${TMP}/cust.json" "{\"name\": \"CUST\", \"black_s\": 0.5}")
+run("${S}/black3.ts" --template "${TMP}/cust.json")
+expect("json template exit code" rc EQUAL 0)
+has("${out}" "\"template\": \"CUST\"")
+has("${out}" "\"status\": \"ERROR\"")
+file(WRITE "${TMP}/bad.json" "{\"nope\": 1}")
+run("${S}/black3.ts" --template "${TMP}/bad.json")
+expect("bad json template must exit 2" rc EQUAL 2)

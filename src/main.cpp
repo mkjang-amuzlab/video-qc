@@ -15,7 +15,7 @@ extern "C" {
 }
 
 static int usage() {
-    std::fprintf(stderr, "usage: vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED] [--out report.json]\n");
+    std::fprintf(stderr, "usage: vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json]\n");
     return 2;
 }
 
@@ -35,9 +35,10 @@ int main(int argc, char** argv) {
         }
     }
     if (input.empty()) return usage();
-    auto t = builtin_template(tmpl_name);
+    std::string err;
+    auto t = load_template(tmpl_name, &err);
     if (!t) {
-        std::fprintf(stderr, "vqa: unknown template '%s'\n", tmpl_name.c_str());
+        std::fprintf(stderr, "vqa: %s\n", err.c_str());
         return 2;
     }
 
