@@ -67,6 +67,7 @@ struct Pipe {
     std::vector<std::string> logs;
     std::optional<double> sent_t;
     long long sent_pos = -1;
+    double last_end = 0;  // end of the latest decoded frame (duration fallback)
 
     ~Pipe() {
         avfilter_graph_free(&graph);
@@ -406,6 +407,8 @@ std::string error_flags(int f) {
     return s.empty() ? " corrupt" : s;
 }
 
+void receive(Pipe& p, AVFrame* frame, AVFrame* out, double start, const Template& tp, Detections& d);
+
 void decode(Pipe& p, const AVPacket* pkt, AVFrame* frame, AVFrame* out, double start, const Template& tp,
             Detections& d) {
     double tb = av_q2d(p.st->time_base);
@@ -413,14 +416,25 @@ void decode(Pipe& p, const AVPacket* pkt, AVFrame* frame, AVFrame* out, double s
         int64_t ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
         if (ts != AV_NOPTS_VALUE) p.sent_t = ts * tb - start, p.sent_pos = pkt->pos;
     }
-    int e = avcodec_send_packet(p.dec, pkt);
-    drain_logs(p, d);
-    if (e < 0 && pkt && e != AVERROR(EAGAIN))
-        add_error(d, p.sent_t.value_or(0), pkt->pos, p.sent_t ? "확정" : "위치 미확인",
-                  std::string(p.dec->codec->name) + ": " + av_err(e));
-    if (e < 0 && pkt) return;  // corrupt packet: skip, keep going
+    // A send error is reported and the packet skipped, but frames are always received: with frame threads an
+    // error can leave the decoder full, and only receiving empties it. EAGAIN: receive, then send once more.
+    for (int tries = 0; tries < 2; ++tries) {
+        int e = avcodec_send_packet(p.dec, pkt);
+        drain_logs(p, d);
+        if (e < 0 && pkt && e != AVERROR(EAGAIN))
+            add_error(d, p.sent_t.value_or(0), pkt->pos, p.sent_t ? "확정" : "위치 미확인",
+                      std::string(p.dec->codec->name) + ": " + av_err(e));
+        receive(p, frame, out, start, tp, d);
+        if (e != AVERROR(EAGAIN) || !pkt) break;
+    }
+}
+
+void receive(Pipe& p, AVFrame* frame, AVFrame* out, double start, const Template& tp, Detections& d) {
+    double tb = av_q2d(p.st->time_base);
     while (avcodec_receive_frame(p.dec, frame) >= 0) {
         drain_logs(p, d);
+        if (frame->best_effort_timestamp != AV_NOPTS_VALUE)
+            p.last_end = std::max(p.last_end, (frame->best_effort_timestamp + frame->duration) * tb - start);
         if (p.video()) {
             if ((frame->decode_error_flags || (frame->flags & AV_FRAME_FLAG_CORRUPT)) &&
                 frame->best_effort_timestamp != AV_NOPTS_VALUE)
@@ -546,6 +560,8 @@ Detections analyze(const std::string& path, const Template& t) {
     }
     for (auto& [i, p] : pipes) {
         decode(*p, nullptr, frame.get(), out.get(), start, t, d);
+        drain_logs(*p, d);
+        d.duration = std::max(d.duration, p->last_end);  // container may not know it (raw ES, pipes)
         filter(*p, nullptr, out.get(), start, d);
         if (p->black_open) d.black.push_back({*p->black_open, kOpen});
         if (p->freeze_open) d.freeze.push_back({*p->freeze_open, kOpen});
