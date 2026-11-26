@@ -1,7 +1,10 @@
 #pragma once
+#include <limits>
 #include <vector>
 
-// Raw detector output. end < 0: still open at EOF. channel -1: video.
+// Raw detector output. end == kOpen: still open at EOF. channel -1: video.
+// (Times can be negative: audio may start before the first video frame.)
+constexpr double kOpen = std::numeric_limits<double>::infinity();
 struct Interval { double start; double end; int channel = -1; };
 
 struct Detections {

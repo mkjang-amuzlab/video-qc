@@ -5,7 +5,7 @@
 std::vector<Instance> judge(std::vector<Interval> raw, double min_dur_s, double file_end) {
     std::vector<Instance> out;
     for (const auto& iv : raw) {
-        double end = iv.end < 0 ? file_end : iv.end;
+        double end = iv.end == kOpen ? file_end : iv.end;
         if (end - iv.start > min_dur_s) out.push_back({iv.start, end, iv.channel});
     }
     std::stable_sort(out.begin(), out.end(), [](const Instance& a, const Instance& b) { return a.start < b.start; });

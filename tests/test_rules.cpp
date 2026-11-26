@@ -10,8 +10,11 @@ int main() {
     assert(judge({{1.0, 5.0}}, 4.0, 10.0).empty());
     assert(judge({{1.0, 5.001}}, 4.0, 10.0).size() == 1);
     // open interval closes at file end
-    auto r = judge({{3.0, -1}}, 6.0, 10.0);
+    auto r = judge({{3.0, kOpen}}, 6.0, 10.0);
     assert(r.size() == 1 && r[0].end == 10.0);
+    // negative times (audio before first video frame) are not "open"
+    auto n = judge({{-0.5, -0.2}}, 0.1, 10.0);
+    assert(n.size() == 1 && n[0].end == -0.2);
     // sorted by start, channel preserved
     auto s = judge({{5, 12, 1}, {0, 8, 0}}, 6.0, 20.0);
     assert(s.size() == 2 && s[0].channel == 0 && s[1].channel == 1);

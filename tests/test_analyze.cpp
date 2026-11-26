@@ -62,6 +62,13 @@ int main() {
     auto m = analyze(S("motion.ts"), T);  // raw has sub-ms zero-crossing hits at d=0; none may pass judging
     assert(judge(m.silence, T.silence_s, m.duration).empty());
 
+    // 2.0 -> 5.1 at 5 s: graph is rebuilt instead of aborting; new channels are checked too.
+    auto lc = analyze(S("layout_change.ts"), T);
+    auto lci = judge(lc.silence, T.silence_s, lc.duration);
+    bool ch5 = false;
+    for (auto& x : lci) ch5 |= x.channel == 5 && near(x.start, 5.0, 0.1);
+    assert(ch5);
+
     bool threw = false;
     try { analyze(S("missing.ts"), O); } catch (const std::runtime_error&) { threw = true; }
     assert(threw);

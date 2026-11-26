@@ -61,6 +61,12 @@ sample(silence_eof.ts
   -f lavfi -i testsrc=${V}:d=4
   -f lavfi -i "aevalsrc=exprs='if(gte(t,2),0,${SINE})':s=48000:d=4" -map 0:v -map 1:a ${ENC})
 
+# Audio layout changes mid-stream: 5 s stereo tone, then 5 s of 5.1 silence (TS byte-concat).
+sample(_layout_a.ts -f lavfi -i testsrc=${V}:d=5 -f lavfi -i sine=f=1000:sample_rate=48000:d=5 ${ENC})
+sample(_layout_b.ts -f lavfi -i testsrc=${V}:d=5 -f lavfi -i aevalsrc=exprs=0|0|0|0|0|0:s=48000:d=5
+  ${ENC} -ac 6 -output_ts_offset 5)
+sample(layout_change.ts -i concat:${OUT}/_layout_a.ts|${OUT}/_layout_b.ts -c copy -f mpegts)
+
 # black5.ts with 20 TS packets zeroed in the middle.
 if(NOT EXISTS "${OUT}/corrupt.ts")
   file(COPY_FILE "${OUT}/black5.ts" "${OUT}/corrupt.ts")
