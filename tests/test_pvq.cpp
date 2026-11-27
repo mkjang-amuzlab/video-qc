@@ -43,6 +43,9 @@ int main() {
     assert(pvq_item(synth(12, {3.0}), 6.0).instances.size() == 1);
     assert(pvq_item(synth(40, {}), 20.0).instances.empty());
     assert(pvq_item(PvqResult{}, 5.0).na);
+    auto part = synth(40, {});
+    part.error = "read: I/O error";  // stopped early: never an OK for the whole file
+    assert(pvq_item(part, 20.0).na && pvq_section(part).rows[1].first == "status");
 
     auto sec = pvq_section(synth(4, {0.5}));
     assert(sec.id == "4024" && sec.rows[0].second == "4" && sec.rows[1].second == "3.875" && sec.rows[2].second == "2.000");

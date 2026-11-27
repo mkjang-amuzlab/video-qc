@@ -26,7 +26,9 @@ static int usage() {
 
 static bool write(const std::string& path, const std::string& text) {
     std::ofstream f(path, std::ios::binary);
-    if (f << text) return true;
+    f << text;
+    f.close();  // buffered data hits the disk here (ENOSPC shows up now, not at the << above)
+    if (f) return true;
     std::fprintf(stderr, "vqa: cannot write %s\n", path.c_str());
     return false;
 }

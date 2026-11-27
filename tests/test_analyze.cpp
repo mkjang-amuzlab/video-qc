@@ -96,6 +96,9 @@ int main() {
     // 4001 (provisional criteria): sudden grid-aligned block in one frame -> one short instance; none in clean content
     auto mb = analyze(S("macroblock.ts"), O);
     assert(mb.macroblock.size() == 1 && near(mb.macroblock[0].start, 1.001) && mb.macroblock[0].end - mb.macroblock[0].start < 0.05);
+    auto big = O;
+    big.mb_area_pct = 1.0;  // template threshold reaches the video pipe: a 0.33 % block no longer counts
+    assert(analyze(S("macroblock.ts"), big).macroblock.empty());
     for (auto* x : {&m, &cb, &ss, &fl, &l, &f})
         if (!x->macroblock.empty()) std::fprintf(stderr, "4001 false positive at %.3f\n", x->macroblock[0].start);
     assert(m.macroblock.empty() && cb.macroblock.empty() && ss.macroblock.empty() && fl.macroblock.empty() && l.macroblock.empty());

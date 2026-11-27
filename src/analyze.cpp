@@ -579,6 +579,7 @@ Detections analyze(const std::string& path, const Template& t) {
         auto p = std::make_unique<Pipe>();
         p->st = fmtc->streams[vi];
         p->filters = "blackdetect=d=0:pic_th=0.95:pix_th=0,freezedetect=n=-60dB:d=0,scdet";
+        p->mb_area = t.mb_area_pct;
         p->open_decoder();
         d.fps = av_q2d(av_guess_frame_rate(fmtc.get(), p->st, nullptr));
         pipes[vi] = std::move(p);
@@ -594,7 +595,6 @@ Detections analyze(const std::string& path, const Template& t) {
         p->filters = "[in]asplit[a][b];[a]silencedetect=n=" + std::to_string(t.silence_db) +
                      "dB:d=0:m=1[out];[b]ebur128=peak=true:metadata=1[loud]";
         // "with silence" options need the short silences too.
-        p->mb_area = t.mb_area_pct;
         p->silence_min = t.black_with_silence || t.freeze_with_silence ? 0 : t.silence_s;
         p->ch_offset = d.audio_channels;
         p->open_decoder();

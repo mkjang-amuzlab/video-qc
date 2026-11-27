@@ -109,10 +109,13 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
     dec->thread_count = 0;
     if (int e = avcodec_open2(dec.get(), codec, nullptr); e < 0) throw std::runtime_error("decoder: " + av_err(e));
 
-    // Same filter string as UVQ's utils/video_reader.py (_video_1p5_command).
-    char chain[160];
-    std::snprintf(chain, sizeof chain, "fps=%g:start_time=0:round=up,scale=w=%d:h=%d:flags=bicubic,format=rgb24", fps,
-                  kW, kH);
+    // UVQ's utils/video_reader.py (_video_1p5_command) filter string, plus bwdif in front: frames flagged interlaced
+    // (1080i broadcast) are deinterlaced before sampling so field combing is not scored; progressive passes through.
+    char chain[192];
+    std::snprintf(chain, sizeof chain,
+                  "bwdif=mode=send_frame:deint=interlaced,fps=%g:start_time=0:round=up,scale=w=%d:h=%d:flags=bicubic,"
+                  "format=rgb24",
+                  fps, kW, kH);
     std::unique_ptr<AVFilterGraph, void (*)(AVFilterGraph*)> graph(nullptr, [](AVFilterGraph* g) {
         avfilter_graph_free(&g);
     });
@@ -186,7 +189,17 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
     };
 
     AVPacket* pkt = av_packet_alloc();
-    while (av_read_frame(fmt.get(), pkt) >= 0) {
+    for (int errors = 0;;) {  // same EOF / resync rule as analyze()
+        int e = av_read_frame(fmt.get(), pkt);
+        if (e == AVERROR_EOF || (e < 0 && fmt->pb && avio_feof(fmt->pb))) break;
+        if (e < 0) {
+            if (++errors > 1000) {
+                r.error = "read: " + av_err(e);
+                break;
+            }
+            continue;
+        }
+        errors = 0;
         if (pkt->stream_index == vi) decode(pkt);
         av_packet_unref(pkt);
     }
@@ -200,7 +213,7 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
 ItemResult pvq_item(const PvqResult& r, double duration) {
     const auto& s = r.samples;
     ItemResult item = make_item("4024", "Perceptual Video Quality", {});
-    if (s.empty()) {
+    if (s.empty() || !r.error.empty()) {
         item.na = true;
         return item;
     }
@@ -229,6 +242,7 @@ ItemResult pvq_item(const PvqResult& r, double duration) {
 Section pvq_section(const PvqResult& r) {
     Section sec{"4024", "Perceptual Video Quality (UVQ 1.5)", {}};
     sec.rows.push_back({"samples", std::to_string(r.samples.size())});
+    if (!r.error.empty()) sec.rows.push_back({"status", "미완료 (" + r.error + ")"});
     if (r.samples.empty()) return sec;
     double mn = 5;
     for (auto& p : r.samples) mn = std::min(mn, p.second);
