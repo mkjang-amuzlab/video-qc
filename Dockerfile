@@ -1,5 +1,5 @@
-# Dev/build image with FFmpeg built from source as LGPL (no --enable-gpl).
-# H.264 encoding for test samples uses OpenH264 (BSD) instead of x264 (GPL).
+# 개발/빌드 이미지. FFmpeg은 소스에서 LGPL로 빌드함(--enable-gpl 미사용).
+# 테스트 샘플의 H.264 인코딩은 x264(GPL) 대신 OpenH264(BSD)를 사용함.
 FROM ubuntu:24.04
 ARG FFMPEG_VERSION=9.1
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -15,8 +15,8 @@ ENV PATH=/opt/ffmpeg/bin:$PATH \
     PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig \
     LD_LIBRARY_PATH=/opt/ffmpeg/lib
 WORKDIR /src
-# ONNX Runtime (MIT), official Microsoft CPU build from the NuGet package Microsoft.ML.OnnxRuntime
-# (github.com/microsoft/onnxruntime release tarballs were unreachable from the build server).
+# ONNX Runtime(MIT). NuGet 패키지 Microsoft.ML.OnnxRuntime의 Microsoft 공식 CPU 빌드를 사용함
+# (빌드 서버에서 github.com/microsoft/onnxruntime 릴리스 tarball에 접근할 수 없었음).
 ARG ORT_VERSION=1.22.0
 ARG ORT_SHA256=d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a
 RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/* \
@@ -28,6 +28,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf
     && ln -s libonnxruntime.so /opt/onnxruntime/lib/libonnxruntime.so.1 \
     && rm /tmp/ort.nupkg
 ENV LD_LIBRARY_PATH=/opt/ffmpeg/lib:/opt/onnxruntime/lib
-# --pdf: WeasyPrint (BSD) renders the HTML report to PDF; Noto CJK for Korean text.
+# --pdf: WeasyPrint(BSD)가 HTML 리포트를 PDF로 변환함. 한글 표시용 Noto CJK 폰트 포함.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends weasyprint fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
+# 리포트·웹 UI 시각을 한국 시간으로 표시함(tzdata는 위 패키지에 포함됨).
+ENV TZ=Asia/Seoul
