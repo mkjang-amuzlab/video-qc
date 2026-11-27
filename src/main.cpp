@@ -1,7 +1,7 @@
 // [main.cpp] vqa CLI 진입점. 입력 영상 1개를 검사해 QC 리포트(JSON, 선택적으로 HTML/PDF)를 만든다.
 //
 // 전체 파이프라인 (main 함수 순서):
-//   1. 인자 파싱: <input> [--template ..] [--out ..] [--html ..] [--pdf ..] [--pvq <model_dir>] / --version
+//   1. 인자 파싱: <input> [--template ..] [--out ..] [--html ..] [--pdf ..] [--pvq <model_dir>] [--progress] / --version
 //   2. 템플릿 로드(load_template): 내장 이름 또는 .json 파일. 실패 시 종료 코드 2
 //   3. probe(): 컨테이너/스트림 조사. 미지원 포맷이면 종료 코드 3
 //   4. ts_check(): TS/M2TS일 때만 패킷 수준 점검(항목 및 정보 섹션 생성)
@@ -28,6 +28,7 @@
 
 #include "analyze.h"
 #include "probe.h"
+#include "progress.h"
 #include "pvq.h"
 #include "report.h"
 #include "rules.h"
@@ -44,7 +45,7 @@ extern char** environ;
 static int usage() {
     std::fprintf(stderr,
                  "usage: vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] "
-                  "[--html report.html] [--pdf report.pdf] [--pvq <model_dir>]\n");
+                  "[--html report.html] [--pdf report.pdf] [--pvq <model_dir>] [--progress]\n");
     return 2;  // 종료 코드: 0 리포트 작성됨, 2 사용법/IO 오류, 3 지원하지 않는 포맷
 }
 
@@ -93,6 +94,8 @@ int main(int argc, char** argv) {
         if (a == "--version") {
             std::printf("vqa %s (FFmpeg %s)\n", VQA_VERSION, av_version_info());
             return 0;
+        } else if (a == "--progress") {
+            g_progress = true;
         // 값을 받는 옵션: 다음 인자를 해당 변수에 저장(값이 없으면 아래 usage 분기로 떨어짐)
         } else if ((a == "--template" || a == "--out" || a == "--html" || a == "--pdf" || a == "--pvq") && i + 1 < argc) {
             (a == "--template" ? tmpl_name : a == "--out" ? out_path : a == "--html" ? html_path

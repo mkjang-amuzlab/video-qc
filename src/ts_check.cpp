@@ -5,6 +5,7 @@
 // 모든 시간은 "시간 기준 PCR PID(tb)의 PCR 점"들 사이를 byte 위치로 선형 보간해 초로 환산한다(Scanner::at).
 // 이벤트(Ev)는 항목별로 최대 100개까지만 저장(make_item이 100개로 자르므로).
 #include "ts_check.h"
+#include "progress.h"
 
 #include <algorithm>
 #include <cmath>
@@ -381,6 +382,9 @@ int ts_find_sync(const uint8_t* b, size_t n, size_t* offset) {
 TsResult ts_check(const std::string& path, long long max_bytes) {
     std::ifstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("cannot open " + path);
+    f.seekg(0, std::ios::end);
+    const long long fsize = max_bytes < 0 ? (long long)f.tellg() : 0;  // 진행률 분모(probe의 제한 실행은 0 = 출력 안 함)
+    f.seekg(0);
     const size_t kChunk = 1 << 20;
     std::vector<uint8_t> buf;
     size_t p = 0;
@@ -396,6 +400,7 @@ TsResult ts_check(const std::string& path, long long max_bytes) {
             f.read(reinterpret_cast<char*>(buf.data() + old), kChunk);
             buf.resize(old + f.gcount());
             if (f.gcount() == 0) eof = true;
+            report_progress("ts", base + (long long)buf.size(), fsize);
             if (max_bytes >= 0 && base + (long long)buf.size() >= max_bytes) {
                 buf.resize(max_bytes - base);
                 eof = limited = true;

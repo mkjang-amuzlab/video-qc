@@ -14,6 +14,7 @@
 //  - 디코더 에러(103)는 FFmpeg 로그 콜백과 프레임 플래그로 수집.
 //  - 모든 시간은 "기준 시각(start)"을 뺀 초 단위. 종료되지 않은 구간은 end == kOpen(무한대).
 #include "analyze.h"
+#include "progress.h"
 
 #include <algorithm>
 #include <cmath>
@@ -738,6 +739,7 @@ Detections analyze(const std::string& path, const Template& t) {
             continue;
         }
         errors = 0;
+        if (fmtc->pb) report_progress("analyze", avio_tell(fmtc->pb), avio_size(fmtc->pb));
         if (pkt->stream_index == vi) {
             if ((pkt->flags & AV_PKT_FLAG_KEY) && gop_n > 0) {
                 gop_min = gop_min ? std::min(gop_min, gop_n) : gop_n;

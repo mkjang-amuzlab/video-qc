@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """vqa 테스트용 웹 UI (Python 표준 라이브러리만 사용).
 
-서버 폴더의 영상 파일을 골라 템플릿·PVQ 옵션으로 build/vqa 를 실행하고,
-결과(HTML/PDF/JSON)를 실행 이력과 함께 보여줌.
+서버 폴더의 영상 파일(여러 개 선택 가능)을 템플릿·파라미터·PVQ 옵션으로 build/vqa 에 차례로 돌리고,
+파일별 진행률, 결과(HTML/PDF/JSON), 오류 위치를 바로 재생하는 리포트 페이지를 보여줌.
 
     python3 tools/webui.py [--port 8090] [폴더 ...]      # 기본 폴더: tests/samples real
     VQA_RUN_ARGS="-p 8090:8090" ./dev.sh python3 tools/webui.py   # 빌드 서버 컨테이너에서 실행
 
-ponytail: 실행은 요청 스레드에서 동기 처리(끝날 때까지 응답 대기), 인증 없음.
-내부망 테스트 전용이며, 여러 명이 쓰거나 긴 작업이 많아지면 작업 큐·인증을 붙일 것.
+ponytail: 작업자 스레드 1개가 대기열을 순서대로 처리, 진행 상태는 메모리에만 둠(서버 재시작 시 "중단됨"),
+인증 없음. 내부망 테스트 전용임.
 """
 import argparse
 import html
 import json
+import queue
+import re
 import subprocess
+import threading
 import time
 import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -21,22 +24,34 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # 프로젝트 루트(컨테이너에서는 /src)
 VQA = ROOT / "build" / "vqa"
-RUNS = ROOT / "build" / "webui_runs"           # 실행마다 하위 폴더 1개: meta.json, report.*
+RUNS = ROOT / "build" / "webui_runs"           # 실행마다 하위 폴더 1개: meta.json, report.*, preview.mp4
+PRESETS = ROOT / "build" / "webui_presets"     # 저장한 파라미터: <이름>.json (vqa 템플릿 JSON 형식 그대로)
 EXTS = {".ts", ".m2ts", ".mts", ".mp4", ".mov", ".mxf", ".mpg", ".m3u8", ".wav", ".avi", ".mkv"}
 # 내장 템플릿 값(src/tmpl.cpp builtin_template()·src/tmpl.h 기본값과 같게 유지할 것)
 _COMMON = {"short_scene_frames": 8, "mb_area_pct": 0.05, "center_tol": 0.01, "clip_dbfs": -0.1, "clip_samples": 3,
            "black_with_silence": False, "freeze_with_silence": False}
 BUILTIN = {"AMUZ_ORIGIN": {"black_s": 4.0, "freeze_s": 6.0, "silence_s": 6.0, "silence_db": -70.0, **_COMMON},
            "AMUZ_TRANSCODED": {"black_s": 0.2, "freeze_s": 2.0, "silence_s": 1.0, "silence_db": -70.0, **_COMMON}}
-TEMPLATES = list(BUILTIN)
-# 웹 UI에서 조정하는 파라미터: (템플릿 JSON 키, 표시 이름, 타입)
-PARAMS = [("black_s", "4002.001 블랙 지속(초 초과)", float), ("freeze_s", "4002.003 정지 지속(초 초과)", float),
-          ("silence_s", "6002 무음 지속(초)", float), ("silence_db", "무음 레벨(dB)", float),
-          ("short_scene_frames", "4022 짧은 장면(프레임 이하)", int), ("mb_area_pct", "4001 블록 깨짐 면적(%)", float),
-          ("center_tol", "4023 중앙 허용 오차(비율)", float), ("clip_dbfs", "6001 클리핑 레벨(dBFS)", float),
-          ("clip_samples", "6001 클리핑 연속 샘플 수", int),
-          ("black_with_silence", "블랙은 무음과 겹칠 때만", bool), ("freeze_with_silence", "정지는 무음과 겹칠 때만", bool)]
+# 웹 UI에서 조정하는 파라미터: (템플릿 JSON 키, 표시 이름, 타입, 설명)
+PARAMS = [
+    ("black_s", "4002.001 블랙 지속(초 초과)", float, "검은 화면이 이 시간보다 길게 이어지면 오류로 잡음."),
+    ("freeze_s", "4002.003 정지 지속(초 초과)", float, "화면이 멈춘(프레임 변화 없음) 구간이 이 시간보다 길면 오류로 잡음."),
+    ("silence_s", "6002 무음 지속(초)", float, "오디오가 무음 레벨 이하로 이 시간 이상 이어지면 오류로 잡음."),
+    ("silence_db", "무음 레벨(dB)", float, "이 레벨 이하의 오디오를 무음으로 봄. 낮출수록(예: -80) 더 조용해야 무음으로 판정함."),
+    ("short_scene_frames", "4022 짧은 장면(프레임 이하)", int, "장면 전환 사이가 이 프레임 수 이하인 짧은 장면을 잡음."),
+    ("mb_area_pct", "4001 블록 깨짐 면적(%)", float, "디코딩 오류로 깨진 매크로블록이 화면의 이 비율(%) 이상이면 잡음."),
+    ("center_tol", "4023 중앙 허용 오차(비율)", float, "화면 중앙 위치 검사에서 허용하는 어긋남(화면 크기 대비 비율)."),
+    ("clip_dbfs", "6001 클리핑 레벨(dBFS)", float, "샘플 크기가 이 레벨 이상이면 클리핑 후보로 봄(0 dBFS = 최대)."),
+    ("clip_samples", "6001 클리핑 연속 샘플 수", int, "클리핑 레벨 이상인 샘플이 이 개수 이상 연속되면 클리핑으로 잡음."),
+    ("black_with_silence", "블랙은 무음과 겹칠 때만", bool, "켜면 블랙 구간이 무음 구간과 겹칠 때만 오류로 잡음."),
+    ("freeze_with_silence", "정지는 무음과 겹칠 때만", bool, "켜면 정지 구간이 무음 구간과 겹칠 때만 오류로 잡음."),
+]
+STAGES = {"ts": "TS 검사", "analyze": "디코딩 분석", "pvq": "PVQ", "preview": "미리보기 생성"}
+NAME_RE = re.compile(r"[\w가-힣 .-]{1,40}")
+RID_RE = re.compile(r"\d{8}-\d{6}-\d{3}")
 SCAN_DIRS = []                                  # main()에서 채움(선택 가능한 파일의 루트 폴더)
+JOBS = queue.Queue()                            # 대기 중인 run_id
+PROG = {}                                       # run_id -> 진행 표시 문자열(대기/실행 중인 작업만)
 
 
 def media_files():
@@ -48,49 +63,122 @@ def media_files():
     return out
 
 
-def read_params(form, template):
+def templates():
+    """내장 템플릿 + 저장한 프리셋: 이름 -> 파라미터 값. 프리셋에 없는 키는 AMUZ_ORIGIN 값(vqa JSON 템플릿 규칙)."""
+    t = dict(BUILTIN)
+    for p in sorted(PRESETS.glob("*.json")):
+        try:
+            v = json.loads(p.read_text(encoding="utf-8"))
+            t.setdefault(p.stem, {k: v.get(k, BUILTIN["AMUZ_ORIGIN"][k]) for k, *_ in PARAMS})
+        except (OSError, ValueError):
+            pass
+    return t
+
+
+def read_params(form, base):
     """폼 값을 파라미터 dict로 변환. 숫자가 아니면 ValueError. 체크박스는 있으면 True."""
     vals = {}
-    for k, _, typ in PARAMS:
+    for k, _, typ, _ in PARAMS:
         if typ is bool:
             vals[k] = k in form
             continue
-        v = typ(form.get(k, [str(BUILTIN[template][k])])[0])
+        v = typ(form.get(k, [str(base[k])])[0])
         if v != v or v in (float("inf"), float("-inf")):
             raise ValueError(f"잘못된 값: {k}")
         vals[k] = v
     return vals
 
 
-def run_vqa(rel, template, pvq, params=None):
-    """vqa 1회 실행 후 실행 폴더 이름을 반환. rel은 media_files() 목록에 있는 값만 허용(경로 조작 방지).
-    params가 내장 템플릿 값과 다르면 실행 폴더에 template.json을 만들어 --template 으로 넘김."""
-    if rel not in media_files() or template not in TEMPLATES:
+def save_preset(name, params):
+    """파라미터를 vqa 템플릿 JSON으로 저장. 이름은 NAME_RE, 내장 템플릿 이름은 쓸 수 없음."""
+    name = name.strip()
+    if not NAME_RE.fullmatch(name) or name in BUILTIN or name.startswith("."):
+        raise ValueError("프리셋 이름은 한글·영문·숫자·공백·._- 1~40자, 내장 템플릿 이름 불가")
+    PRESETS.mkdir(parents=True, exist_ok=True)
+    (PRESETS / f"{name}.json").write_text(json.dumps({"name": name, **params}, ensure_ascii=False), encoding="utf-8")
+
+
+def write_meta(rid, meta):
+    (RUNS / rid / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+def enqueue(files, template, pvq, params):
+    """선택한 파일마다 실행 폴더·template.json·meta.json을 만들고 대기열에 넣음.
+    파일은 media_files() 목록에 있는 값만 허용(경로 조작 방지)."""
+    allowed, tpls = set(media_files()), templates()
+    if not files or any(f not in allowed for f in files) or template not in tpls:
         raise ValueError("허용되지 않은 입력")
-    changed = {k: v for k, v in (params or {}).items() if v != BUILTIN[template][k]}
-    run_id = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 1000:03d}"
-    out = RUNS / run_id
-    out.mkdir(parents=True)
-    tmpl_arg = template
-    if changed:  # JSON 템플릿은 AMUZ_ORIGIN 위에 덮어쓰므로 선택한 템플릿 값 전체를 적음
-        tmpl_arg = str(out / "template.json")
-        (out / "template.json").write_text(json.dumps({"name": f"{template} 수정", **BUILTIN[template], **params},
-                                                      ensure_ascii=False), encoding="utf-8")
-    cmd = [str(VQA), str(ROOT / rel), "--template", tmpl_arg, "--out", str(out / "report.json"),
-           "--html", str(out / "report.html"), "--pdf", str(out / "report.pdf")]
-    if pvq:
+    changed = {k: v for k, v in params.items() if v != tpls[template][k]}
+    for rel in files:
+        rid = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() // 1000 % 1000:03d}"
+        while (RUNS / rid).exists():  # 같은 밀리초 충돌 방지
+            rid = rid[:-3] + f"{(int(rid[-3:]) + 1) % 1000:03d}"
+        (RUNS / rid).mkdir(parents=True)
+        if template not in BUILTIN or changed:  # JSON 템플릿은 AMUZ_ORIGIN 위에 덮어쓰므로 값 전체를 적음
+            name = f"{template} 수정" if changed else template
+            (RUNS / rid / "template.json").write_text(json.dumps({"name": name, **params}, ensure_ascii=False),
+                                                     encoding="utf-8")
+        write_meta(rid, {"input": rel, "template": template, "changed": changed, "pvq": pvq, "rc": None,
+                         "started": time.strftime("%Y-%m-%d %H:%M:%S"), "elapsed": 0, "errors": None})
+        PROG[rid] = "대기"
+        JOBS.put(rid)
+
+
+def run_job(rid):
+    """vqa --progress 실행(진행률을 PROG에 반영) 후 재생용 미리보기 MP4를 만들고 meta.json을 갱신."""
+    out = RUNS / rid
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    tmpl = out / "template.json"
+    cmd = [str(VQA), str(ROOT / meta["input"]), "--template", str(tmpl) if tmpl.exists() else meta["template"],
+           "--out", str(out / "report.json"), "--html", str(out / "report.html"), "--pdf", str(out / "report.pdf"),
+           "--progress"]
+    if meta["pvq"]:
         cmd += ["--pvq", str(ROOT / "models")]
     t0 = time.time()
-    p = subprocess.run(cmd, capture_output=True, text=True)
-    meta = {"input": rel, "template": template, "changed": changed, "pvq": pvq, "rc": p.returncode, "stderr": p.stderr[-2000:],
-            "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0)), "elapsed": round(time.time() - t0, 1)}
+    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    err = []
+    for line in p.stderr:
+        f = line.split()
+        if len(f) == 3 and f[0] == "progress":
+            PROG[rid] = f"{STAGES.get(f[1], f[1])} {f[2]}%"
+        else:
+            err.append(line)
+    meta["rc"] = p.wait()
+    meta["stderr"] = "".join(err)[-2000:]
     try:  # 오류 항목 ID 요약(리포트가 없으면 비워 둠)
-        items = json.loads((out / "report.json").read_text(encoding="utf-8"))["items"]
-        meta["errors"] = [i["id"] for i in items if i["status"] == "ERROR"]
+        rep = json.loads((out / "report.json").read_text(encoding="utf-8"))
+        meta["errors"] = [i["id"] for i in rep["items"] if i["status"] == "ERROR"]
+        make_preview(rid, ROOT / meta["input"], rep.get("duration_s") or 0)
     except (OSError, ValueError, KeyError):
         meta["errors"] = None
-    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-    return run_id
+    meta["elapsed"] = round(time.time() - t0, 1)
+    write_meta(rid, meta)
+
+
+def make_preview(rid, src, dur):
+    """브라우저가 TS를 직접 재생하지 못하므로 480p H.264(OpenH264)+AAC MP4를 만듦. 실패하면 파일 없이 넘어감.
+    ponytail: 매번 전체 재인코딩, 긴 파일이 많아지면 H.264 입력은 -c copy 리먹스로 바꿀 것."""
+    dst = RUNS / rid / "preview.mp4"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0?", "-map", "0:a:0?",
+           "-vf", "scale=-2:'min(480,trunc(ih/2)*2)'", "-c:v", "libopenh264", "-b:v", "1500k", "-c:a", "aac", "-b:a", "128k",
+           "-movflags", "+faststart", "-progress", "pipe:1", str(dst)]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    for line in p.stdout:
+        if line.startswith("out_time_us=") and dur > 0 and line[12:].strip().isdigit():
+            PROG[rid] = f"{STAGES['preview']} {min(100, int(int(line[12:]) / 1e4 / dur))}%"
+    if p.wait() != 0:
+        dst.unlink(missing_ok=True)
+
+
+def worker():
+    while True:
+        rid = JOBS.get()
+        PROG[rid] = "시작"
+        try:
+            run_job(rid)
+        except Exception as ex:  # 작업 하나가 실패해도 대기열은 계속 처리
+            print(f"작업 실패 {rid}: {ex}", flush=True)
+        PROG.pop(rid, None)
 
 
 def history():
@@ -104,19 +192,16 @@ def history():
     return rows
 
 
-def page():
+def rows_html():
+    """실행 이력 표의 행들(2초마다 /rows 로 다시 받아 교체함)."""
     e = html.escape
-    opts = "".join(f"<option>{e(f)}</option>" for f in media_files()) or "<option disabled>파일 없음</option>"
-    tpls = "".join(f"<option>{t}</option>" for t in TEMPLATES)
-    d = BUILTIN[TEMPLATES[0]]
-    fields = "".join(
-        f'<label><input type="checkbox" name="{k}"{" checked" if d[k] else ""}> {e(lbl)}</label>' if typ is bool else
-        f'<label>{e(lbl)} <input name="{k}" value="{d[k]}" size="6" required '
-        f'pattern="{"-?[0-9]+" if typ is int else "-?[0-9]*[.]?[0-9]+"}"></label>'
-        for k, lbl, typ in PARAMS)
     rows = ""
     for rid, m in history():
-        if m["errors"] is None:
+        if rid in PROG:
+            res = f'<span class="run">{e(PROG[rid])}</span>'
+        elif m["rc"] is None:
+            res = '<span class="err">중단됨</span>'
+        elif m["errors"] is None:
             res = f'<span class="err">실패 (rc={m["rc"]})</span> <small>{e(m.get("stderr", "").strip()[-200:])}</small>'
         elif m["errors"]:
             res = '<span class="err">오류</span> ' + e(", ".join(m["errors"]))
@@ -124,26 +209,90 @@ def page():
             res = '<span class="ok">정상</span>'
         links = " ".join(f'<a href="/runs/{rid}/report.{x}" target="_blank">{x.upper()}</a>'
                          for x in ("html", "pdf", "json") if (RUNS / rid / f"report.{x}").exists())
+        if rid not in PROG and (RUNS / rid / "report.json").exists():
+            links = f'<a href="/view/{rid}" target="_blank"><b>재생</b></a> ' + links
         chg = "".join(f"<br><small>{e(k)}={e(str(v))}</small>" for k, v in m.get("changed", {}).items())
         rows += (f"<tr><td>{e(m['started'])}</td><td>{e(m['input'])}</td><td>{e(m['template'])}"
                  f"{' +PVQ' if m['pvq'] else ''}{chg}</td><td>{m['elapsed']} s</td><td>{res}</td><td>{links}</td></tr>")
-    return f"""<!doctype html><html><head><meta charset="utf-8"><title>VQA 테스트</title><style>
-body{{font-family:sans-serif;font-size:14px;max-width:1100px;margin:20px auto;padding:0 12px}}
-form{{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px;border:1px solid #ccc}}
-select{{min-width:320px}}label{{white-space:nowrap}}
-fieldset{{width:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;border:1px solid #ddd}}table{{width:100%;border-collapse:collapse;margin-top:16px}}
-td,th{{border-bottom:1px solid #ddd;padding:5px;text-align:left;vertical-align:top}}
-.ok{{color:#118811;font-weight:bold}}.err{{color:#e00;font-weight:bold}}small{{color:#888}}
-</style></head><body><h2>VQA 테스트</h2>
-<form method="post" action="/run" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='실행 중…'">
-<select name="file">{opts}</select><select name="template">{tpls}</select>
-<label><input type="checkbox" name="pvq"> PVQ (4024, 느림)</label><button>실행</button>
-<fieldset><legend>파라미터 (템플릿을 바꾸면 그 템플릿 값으로 초기화됨)</legend>{fields}</fieldset></form>
-<script>const B={json.dumps(BUILTIN)};document.querySelector('[name=template]').onchange=ev=>{{
-for(const[k,v]of Object.entries(B[ev.target.value])){{const i=document.querySelector('[name='+k+']');
-if(i.type==='checkbox')i.checked=v;else i.value=v;}}}};</script>
+    return rows
+
+
+CSS = """body{font-family:sans-serif;font-size:14px;max-width:1100px;margin:20px auto;padding:0 12px}
+form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px;border:1px solid #ccc}
+select{min-width:320px}label{white-space:nowrap}
+fieldset{width:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;border:1px solid #ddd}
+fieldset small{display:block;white-space:normal}
+table{width:100%;border-collapse:collapse;margin-top:16px}
+td,th{border-bottom:1px solid #ddd;padding:5px;text-align:left;vertical-align:top}
+.ok{color:#118811;font-weight:bold}.err{color:#e00;font-weight:bold}.run{color:#06c;font-weight:bold}
+.warn{color:#c80;font-weight:bold}small{color:#888}"""
+
+
+def page():
+    e = html.escape
+    tpls = templates()
+    opts = "".join(f"<option>{e(f)}</option>" for f in media_files()) or "<option disabled>파일 없음</option>"
+    topts = "".join(f"<option>{e(t)}</option>" for t in tpls)
+    d = BUILTIN["AMUZ_ORIGIN"]
+    fields = "".join(
+        f'<div title="{e(desc)}">'
+        + (f'<label><input type="checkbox" name="{k}"{" checked" if d[k] else ""}> {e(lbl)}</label>' if typ is bool else
+           f'<label>{e(lbl)} <input name="{k}" value="{d[k]}" size="6" required '
+           f'pattern="{"-?[0-9]+" if typ is int else "-?[0-9]*[.]?[0-9]+"}"></label>')
+        + f"<small>{e(desc)}</small></div>"
+        for k, lbl, typ, desc in PARAMS)
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>VQA 테스트</title><style>{CSS}</style></head>
+<body><h2>VQA 테스트</h2>
+<form method="post" action="/run">
+<select name="file" multiple size="8">{opts}</select>
+<div><p>템플릿/프리셋 <select name="template">{topts}</select></p>
+<p><label><input type="checkbox" name="pvq"> PVQ (4024, 느림)</label> <button>실행</button></p>
+<p><small>파일은 Ctrl/Shift로 여러 개 선택, 차례로 실행됨</small></p></div>
+<fieldset><legend>파라미터 (템플릿/프리셋을 바꾸면 그 값으로 초기화됨)</legend>{fields}
+<div><input name="preset_name" placeholder="프리셋 이름" size="16" maxlength="40">
+<button formaction="/preset" formnovalidate>파라미터 저장</button>
+<small>현재 값을 이름 붙여 저장함. 같은 이름이면 덮어씀.</small></div></fieldset></form>
 <p><small>검색 폴더: {e(", ".join(str(d.relative_to(ROOT)) if d.is_relative_to(ROOT) else str(d) for d in SCAN_DIRS))}</small></p>
-<table><tr><th>시작</th><th>파일</th><th>템플릿</th><th>소요</th><th>결과</th><th>리포트</th></tr>{rows}</table>
+<table><thead><tr><th>시작</th><th>파일</th><th>템플릿</th><th>소요</th><th>결과</th><th>리포트</th></tr></thead>
+<tbody id="rows">{rows_html()}</tbody></table>
+<script>const B={json.dumps(tpls, ensure_ascii=False)};const T=document.querySelector('[name=template]');
+function fill(){{for(const[k,v]of Object.entries(B[T.value])){{const i=document.querySelector('[name='+k+']');
+if(i.type==='checkbox')i.checked=v;else i.value=v;}}}}
+T.onchange=fill;const q=new URLSearchParams(location.search).get('t');if(q&&B[q]){{T.value=q;fill();}}
+setInterval(()=>fetch('/rows').then(r=>r.text()).then(h=>document.getElementById('rows').innerHTML=h),2000);</script>
+</body></html>"""
+
+
+def view_page(rid):
+    """미리보기 영상 + 항목별 발생 위치 목록. 위치를 누르면 그 시각으로 이동해 재생함."""
+    e = html.escape
+    m = json.loads((RUNS / rid / "meta.json").read_text(encoding="utf-8"))
+    rep = json.loads((RUNS / rid / "report.json").read_text(encoding="utf-8"))
+    items = ""
+    for it in rep["items"]:
+        if not it.get("instances"):
+            continue
+        cls = {"ERROR": "err", "WARNING": "warn"}.get(it["status"], "ok")
+        links = "".join(
+            f'<li><a href="#" data-t="{i["start_s"]}">{i["start_s"]:.3f}s ~ {i["end_s"]:.3f}s</a>'
+            f'{" ch" + e(str(i["channel"])) if i.get("channel") is not None else ""}'
+            f'{" <small>" + e(i["note"]) + "</small>" if i.get("note") else ""}</li>'
+            for i in it["instances"] if i.get("start_s") is not None)
+        more = " <small>(일부만 표시)</small>" if it.get("truncated") else ""
+        items += f'<h4><span class="{cls}">{e(it["status"])}</span> {e(it["id"])} {e(it["name"])}{more}</h4><ul>{links}</ul>'
+    video = (f'<video id="v" src="/runs/{rid}/preview.mp4" controls preload="auto"></video>'
+             if (RUNS / rid / "preview.mp4").exists() else "<p class='err'>미리보기 영상 없음(생성 실패 또는 영상 없음)</p>")
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>VQA 리포트 재생</title><style>{CSS}
+body{{max-width:1400px}}.wrap{{display:flex;gap:16px;align-items:flex-start}}
+.player{{position:sticky;top:10px;flex:3}}video{{width:100%;background:#000}}.list{{flex:2;max-height:90vh;overflow:auto}}
+ul{{margin:4px 0 10px;padding-left:20px}}a.cur{{background:#ffe08a}}</style></head><body>
+<h3>{e(m["input"])} <small>{e(m["template"])} · {e(m["started"])} ·
+<a href="/runs/{rid}/report.html" target="_blank">HTML 리포트</a></small></h3>
+<div class="wrap"><div class="player">{video}<p id="now"></p></div><div class="list">{items or "<p>검출 항목 없음</p>"}</div></div>
+<script>const v=document.getElementById('v');document.querySelectorAll('a[data-t]').forEach(a=>a.onclick=ev=>{{
+ev.preventDefault();if(!v)return;document.querySelectorAll('a.cur').forEach(x=>x.classList.remove('cur'));a.classList.add('cur');
+v.currentTime=+a.dataset.t;v.play();}});
+if(v)v.ontimeupdate=()=>document.getElementById('now').textContent='현재 '+v.currentTime.toFixed(3)+' s';</script>
 </body></html>"""
 
 
@@ -159,28 +308,71 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def redirect(self, loc):
+        self.send_response(303)  # 처리 후 목록으로 돌아감(새로고침 시 재전송 방지)
+        self.send_header("Location", loc)
+        self.end_headers()
+
     def do_GET(self):
-        if self.path == "/":
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/":
             return self.send_text(page())
-        if self.path.startswith("/runs/"):
+        if path == "/rows":
+            return self.send_text(rows_html())
+        if path.startswith("/view/") and RID_RE.fullmatch(path[6:]) and (RUNS / path[6:] / "report.json").exists():
+            return self.send_text(view_page(path[6:]))
+        m = re.fullmatch(r"/runs/(\d{8}-\d{6}-\d{3})/preview\.mp4", path)
+        if m and (RUNS / m[1] / "preview.mp4").exists():
+            return self.send_video(RUNS / m[1] / "preview.mp4")
+        if path.startswith("/runs/"):
             self.path = self.path[len("/runs"):]  # SimpleHTTPRequestHandler가 RUNS 밖으로 나가는 경로를 막음
             return super().do_GET()
         self.send_error(404)
 
+    def send_video(self, f):
+        """Range 요청 지원(없으면 브라우저가 재생 위치 이동을 못 함). 'bytes=a-b' 한 구간만 처리."""
+        size = f.stat().st_size
+        r = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        a, b = 0, size - 1
+        if r and not (r[1] or r[2]):
+            r = None
+        if r:
+            a, b = (int(r[1]), min(int(r[2] or size - 1), size - 1)) if r[1] else (max(0, size - int(r[2])), size - 1)
+            if a > b:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                return self.end_headers()
+        self.send_response(206 if r else 200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(b - a + 1))
+        if r:
+            self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+        self.end_headers()
+        with f.open("rb") as fp:
+            fp.seek(a)
+            left = b - a + 1
+            while left > 0 and (chunk := fp.read(min(1 << 16, left))):
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
     def do_POST(self):
-        if self.path != "/run":
+        if self.path not in ("/run", "/preset"):
             return self.send_error(404)
         form = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8"))
         try:
-            tpl = form.get("template", [""])[0]
-            if tpl not in TEMPLATES:
+            tpls, tpl = templates(), form.get("template", [""])[0]
+            if tpl not in tpls:
                 raise ValueError("허용되지 않은 템플릿")
-            run_vqa(form.get("file", [""])[0], tpl, "pvq" in form, read_params(form, tpl))
+            params = read_params(form, tpls[tpl])
+            if self.path == "/preset":
+                name = form.get("preset_name", [""])[0].strip()
+                save_preset(name, params)
+                return self.redirect("/?t=" + urllib.parse.quote(name))
+            enqueue(form.get("file", []), tpl, "pvq" in form, params)
         except ValueError as ex:
             return self.send_text(html.escape(str(ex)), 400)
-        self.send_response(303)  # 실행 후 목록으로 돌아감(새로고침 시 재실행 방지)
-        self.send_header("Location", "/")
-        self.end_headers()
+        self.redirect("/?t=" + urllib.parse.quote(tpl))
 
 
 def main():
@@ -190,6 +382,7 @@ def main():
     args = ap.parse_args()
     SCAN_DIRS[:] = [(ROOT / d).resolve() for d in args.dirs]
     RUNS.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=worker, daemon=True).start()
     print(f"VQA 테스트 UI: http://0.0.0.0:{args.port}/", flush=True)
     ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
 

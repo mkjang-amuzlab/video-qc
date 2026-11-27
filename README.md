@@ -89,7 +89,7 @@ Docker 없이 빌드하려면 `Dockerfile`과 같이 FFmpeg(`/opt/ffmpeg`, pkg-c
 ## 4. 실행
 
 ```
-vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] [--html report.html] [--pdf report.pdf] [--pvq <model_dir>]
+vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] [--html report.html] [--pdf report.pdf] [--pvq <model_dir>] [--progress]
 vqa --version
 ```
 
@@ -101,6 +101,7 @@ vqa --version
 | `--html` | HTML 리포트 파일 |
 | `--pdf` | PDF 리포트 파일. HTML과 같은 내용을 WeasyPrint로 변환함(`weasyprint`, `fonts-noto-cjk` 필요. 개발 이미지에 포함됨) |
 | `--pvq` | 4024 PVQ 실행, 모델 폴더(`models`) 지정. 샘플 프레임당 CPU 약 1 s가 걸려 기본은 꺼져 있음 |
+| `--progress` | 진행률을 stderr에 `progress <ts\|analyze\|pvq> <퍼센트>` 줄로 출력함(읽은 바이트 / 파일 크기 기준). 웹 UI가 사용함 |
 
 빌드 서버에서의 실행 예:
 
@@ -308,9 +309,12 @@ VQA_RUN_ARGS="-d --name vqa-webui -p 8090:8090" ./dev.sh python3 tools/webui.py
 - 접속: `http://192.168.0.246:8090/` (내부망의 다른 PC에서도 접속됨. 8080은 서버에서 이미 사용 중)
 - 종료: `ssh 192.168.0.246 docker rm -f vqa-webui`
 - 파일 목록: `tests/samples`, `real` 아래 영상 파일. 다른 폴더는 인자로 지정함(`python3 tools/webui.py --port 8090 폴더1 폴더2`, 프로젝트 루트 기준이며 컨테이너에 마운트된 경로만 가능함).
-- 파라미터: 템플릿을 고르면 그 값이 입력란에 채워지며, 바꾼 값이 있으면 실행 폴더에 `template.json`(이름 `<템플릿> 수정`)을 만들어 `--template`으로 넘김. 이력에는 바꾼 값만 표시됨.
-- 실행 결과: `build/webui_runs/<시작시각>/`에 `report.*`, `meta.json`으로 저장되며 목록 화면의 이력이 됨.
-- 실행은 요청 안에서 동기 처리되므로 끝날 때까지 페이지가 대기함. 인증이 없으므로 내부망 테스트 용도로만 사용함. 시각은 한국 시간(Dockerfile `TZ=Asia/Seoul`)으로 표시됨.
+- 파라미터: 템플릿/프리셋을 고르면 그 값이 입력란에 채워지고, 각 항목 아래에 설명이 표시됨. 바꾼 값이 있으면 실행 폴더에 `template.json`(이름 `<템플릿> 수정`)을 만들어 `--template`으로 넘김. 이력에는 바꾼 값만 표시됨.
+- 프리셋: 이름을 적고 "파라미터 저장"을 누르면 현재 값이 `build/webui_presets/<이름>.json`(vqa 템플릿 JSON 형식)으로 저장되어 템플릿 목록에 추가됨. 같은 이름이면 덮어씀. 삭제는 파일을 지우면 됨.
+- 실행: 파일을 여러 개 선택하면 파일마다 작업이 대기열에 들어가 차례로 실행됨. 이력 표가 2초마다 갱신되며 실행 중인 파일은 단계별 진행률(TS 검사 / 디코딩 분석 / PVQ / 미리보기 생성)이 표시됨.
+- 재생: 이력의 "재생"을 누르면 리포트 재생 페이지가 열림. 검출 항목의 발생 구간을 누르면 영상이 그 시각으로 이동해 재생됨. 영상은 분석 후 ffmpeg로 만든 480p 미리보기(`preview.mp4`, OpenH264+AAC)임.
+- 실행 결과: `build/webui_runs/<시작시각>/`에 `report.*`, `preview.mp4`, `meta.json`으로 저장되며 목록 화면의 이력이 됨.
+- 작업자 1개가 대기열을 처리하며 진행 상태는 메모리에만 있으므로 서버를 재시작하면 남은 작업은 "중단됨"으로 표시됨. 인증이 없으므로 내부망 테스트 용도로만 사용함. 시각은 한국 시간(Dockerfile `TZ=Asia/Seoul`)으로 표시됨.
 
 ## 5. 라이선스 메모
 

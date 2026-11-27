@@ -7,6 +7,7 @@
 //      프레임당 점수(1~5)를 얻는다.
 //   4) pvq_item() 이 점수열을 템플릿 기준(점수 < 3.0 인 샘플이 5% 초과)으로 판정한다.
 #include "pvq.h"
+#include "progress.h"
 
 #include <algorithm>
 #include <chrono>
@@ -237,6 +238,7 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
     for (int errors = 0;;) {  // analyze()와 동일한 EOF / resync 규칙
         int e = av_read_frame(fmt.get(), pkt);
         if (e == AVERROR_EOF || (e < 0 && fmt->pb && avio_feof(fmt->pb))) break;
+        if (fmt->pb) report_progress("pvq", avio_tell(fmt->pb), avio_size(fmt->pb));
         if (e < 0) {
             if (++errors > 1000) {
                 r.error = "read: " + av_err(e);
