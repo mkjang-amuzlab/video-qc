@@ -264,35 +264,82 @@ def rows_html():
         elif m["rc"] is None:
             s, res = "fail", '<span class="err">중단됨</span>'
         elif m["errors"] is None:
-            s, res = "fail", f'<span class="err">실패 (rc={m["rc"]})</span> <small>{e(m.get("stderr", "").strip()[-200:])}</small>'
+            s, res = "fail", (f'<span class="err">실패 rc={m["rc"]}</span>'
+                              f'<small class="clip">{e(m.get("stderr", "").strip()[-200:])}</small>')
         elif m["errors"]:
-            s, res = "err", '<span class="err">오류</span> ' + e(", ".join(m["errors"]))
+            s, res = "err", f'<span class="err">오류 {len(m["errors"])}</span><small class="mono">{e(", ".join(m["errors"]))}</small>'
         else:
             s, res = "ok", '<span class="ok">정상</span>'
         links = " ".join(f'<a href="/runs/{rid}/report.{x}" target="_blank">{x.upper()}</a>'
                          for x in ("html", "pdf", "json") if (RUNS / rid / f"report.{x}").exists())
         has_rep = rid not in PROG and (RUNS / rid / "report.json").exists()
         if has_rep:
-            links = f'<a href="/view/{rid}" target="_blank"><b>재생</b></a> ' + links
-        act = (f'<button type="button" data-act="cancel" data-id="{rid}">취소</button>' if rid in PROG else
-               f'<button type="button" data-act="delete" data-id="{rid}">삭제</button>')
-        cmp = f'<input type="checkbox" name="cmp" value="{rid}">' if has_rep else ""
-        chg = "".join(f"<br><small>{e(k)}={e(str(v))}</small>" for k, v in m.get("changed", {}).items())
-        rows += (f'<tr data-s="{s}"><td>{cmp}</td><td>{e(m["started"])}</td><td>{e(m["input"])}</td><td>{e(m["template"])}'
-                 f"{' +PVQ' if m['pvq'] else ''}{chg}</td><td>{m['elapsed']} s</td><td>{res}</td><td>{links}</td>"
-                 f"<td>{act}</td></tr>")
-    return rows
+            links = f'<a class="play" href="/view/{rid}" target="_blank">▶ 재생</a> ' + links
+        act = (f'<button type="button" class="sm" data-act="cancel" data-id="{rid}">취소</button>' if rid in PROG else
+               f'<button type="button" class="sm danger" data-act="delete" data-id="{rid}">삭제</button>')
+        cmp = f'<input type="checkbox" name="cmp" value="{rid}" aria-label="비교 선택">' if has_rep else ""
+        chg = "".join(f"<small class='mono'>{e(k)}={e(str(v))}</small>" for k, v in m.get("changed", {}).items())
+        d, _, f = m["input"].rpartition("/")
+        rows += (f'<tr data-s="{s}"><td>{cmp}</td><td class="num">{e(m["started"])}</td>'
+                 f'<td><b>{e(f)}</b><small>{e(d)}/</small></td><td>{e(m["template"])}'
+                 f"{' <span class=run>PVQ</span>' if m['pvq'] else ''}{chg}</td><td class='num'>{m['elapsed']} s</td>"
+                 f"<td>{res}</td><td class='links'>{links}</td><td>{act}</td></tr>")
+    return rows or '<tr><td colspan="8" class="empty">실행 이력 없음 · 위에서 파일을 골라 실행하세요</td></tr>'
 
 
-CSS = """body{font-family:sans-serif;font-size:14px;max-width:1100px;margin:20px auto;padding:0 12px}
-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px;border:1px solid #ccc}
-select{min-width:320px}label{white-space:nowrap}
-fieldset{width:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;border:1px solid #ddd}
-fieldset small{display:block;white-space:normal}
-table{width:100%;border-collapse:collapse;margin-top:8px}
-td,th{border-bottom:1px solid #ddd;padding:5px;text-align:left;vertical-align:top}
-.ok{color:#118811;font-weight:bold}.err{color:#e00;font-weight:bold}.run{color:#06c;font-weight:bold}
-.warn{color:#c80;font-weight:bold}small{color:#888}.bar{display:flex;gap:8px;align-items:center;margin-top:16px}"""
+# 공통 스타일: 색은 :root 토큰으로만 지정(다크 모드는 토큰만 바꿈). 상태는 색+글자 배지로 표시함.
+CSS = """:root{--bg:#f6f7fb;--card:#fff;--fg:#0f172a;--muted:#64748b;--line:#e2e8f0;--soft:#f1f5f9;
+--pri:#4f46e5;--pri-h:#4338ca;--on-pri:#fff;--ok:#047857;--ok-bg:#d1fae5;--err:#b91c1c;--err-bg:#fee2e2;
+--warn:#b45309;--warn-bg:#fef3c7;--run:#1d4ed8;--run-bg:#dbeafe;--hl:#fef9c3;
+--mono:ui-monospace,SFMono-Regular,Consolas,"D2Coding",monospace}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1020;--card:#131a2e;--fg:#e2e8f0;--muted:#94a3b8;--line:#26304a;
+--soft:#1a2238;--pri:#818cf8;--pri-h:#a5b4fc;--on-pri:#0b1020;--ok:#6ee7b7;--ok-bg:#064e3b;--err:#fca5a5;
+--err-bg:#7f1d1d;--warn:#fcd34d;--warn-bg:#78350f;--run:#93c5fd;--run-bg:#1e3a8a;--hl:#3b3712}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:14px/1.5 Pretendard,"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 24px;display:flex;align-items:baseline;
+gap:12px;flex-wrap:wrap}
+header h1{font-size:18px;margin:0}header .back{text-decoration:none;font-weight:600}
+main{max-width:1280px;margin:0 auto;padding:20px 24px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.card h2{font-size:15px;margin:0 0 12px}
+a{color:var(--pri)}small,.muted{color:var(--muted)}td small,.params small{display:block}
+.mono,.num{font-family:var(--mono);font-variant-numeric:tabular-nums}.num{white-space:nowrap}
+input,select,button{font:inherit;color:inherit}
+input:not([type=checkbox]),select{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 8px;
+min-height:32px}
+input:not([type=checkbox]):hover,select:hover{border-color:var(--muted)}
+input:invalid{border-color:var(--err)}
+button{min-height:32px;padding:4px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);
+cursor:pointer;transition:background .15s,border-color .15s}
+button:hover{background:var(--soft);border-color:var(--muted)}
+button.primary{background:var(--pri);border-color:var(--pri);color:var(--on-pri);font-weight:600}
+button.primary:hover{background:var(--pri-h);border-color:var(--pri-h)}
+button.danger{color:var(--err)}button.sm{white-space:nowrap;min-height:28px;padding:2px 10px;font-size:13px}
+:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+input[type=checkbox]{width:16px;height:16px;margin:0 4px 0 0;accent-color:var(--pri);vertical-align:-3px;cursor:pointer}
+label,summary{cursor:pointer}
+.ok,.err,.run,.warn{display:inline-block;padding:0 8px;border-radius:999px;font-size:12px;font-weight:600;
+line-height:20px;white-space:nowrap}
+.ok{color:var(--ok);background:var(--ok-bg)}.err{color:var(--err);background:var(--err-bg)}
+.run{color:var(--run);background:var(--run-bg)}.warn{color:var(--warn);background:var(--warn-bg)}
+.tbl{overflow:auto;border:1px solid var(--line);border-radius:8px}
+table{width:100%;border-collapse:collapse}
+th{position:sticky;top:0;background:var(--soft);font-size:12px;color:var(--muted);font-weight:600;text-align:left;
+padding:8px;white-space:nowrap}
+td{border-top:1px solid var(--line);padding:8px;vertical-align:top}
+tbody tr:hover td{background:var(--soft)}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.grow{flex:1}
+kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;
+padding:0 5px;background:var(--soft)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}"""
+
+
+def head(title, css=""):
+    return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>'
+            f"<style>{CSS}\n{css}</style></head><body>")
 
 
 def page():
@@ -303,37 +350,59 @@ def page():
     d = BUILTIN["AMUZ_ORIGIN"]
     fields = "".join(
         f'<div title="{e(desc)}">'
-        + (f'<label><input type="checkbox" name="{k}"{" checked" if d[k] else ""}> {e(lbl)}</label>' if typ is bool else
-           f'<label>{e(lbl)} <input name="{k}" value="{d[k]}" size="6" required '
+        + (f'<label class="chk"><input type="checkbox" name="{k}"{" checked" if d[k] else ""}>{e(lbl)}</label>'
+           if typ is bool else
+           f'<label>{e(lbl)} <input name="{k}" value="{d[k]}" required inputmode="decimal" '
            f'pattern="{"-?[0-9]+" if typ is int else "-?[0-9]*[.]?[0-9]+"}"></label>')
         + f"<small>{e(desc)}</small></div>"
         for k, lbl, typ, desc in PARAMS)
-    presets = " · ".join(
-        f'{e(n)} <a href="/presets/{urllib.parse.quote(n)}.json" download="{e(n)}.json">JSON</a> '
-        f'<button formaction="/preset_delete" name="del" value="{e(n)}" formnovalidate '
-        f'onclick="return confirm(\'프리셋 {e(n)} 을(를) 삭제할까요?\')">삭제</button>'
-        for n in tpls if n not in BUILTIN) or "없음"
-    return f"""<!doctype html><html><head><meta charset="utf-8"><title>VQA 테스트</title><style>{CSS}</style></head>
-<body><h2>VQA 테스트</h2>
-<form method="post" action="/run">
-<select name="file" multiple size="8">{opts}</select>
-<div><p>템플릿/프리셋 <select name="template">{topts}</select></p>
-<p><label><input type="checkbox" name="pvq"> PVQ (4024, 느림)</label> <button>실행</button></p>
-<p><small>파일은 Ctrl/Shift로 여러 개 선택, 차례로 실행됨</small></p></div>
-<fieldset><legend>파라미터 (템플릿/프리셋을 바꾸면 그 값으로 초기화됨)</legend>{fields}
-<div><input name="preset_name" placeholder="프리셋 이름" size="16" maxlength="40">
-<button formaction="/preset" formnovalidate>파라미터 저장</button>
-<small>현재 값을 이름 붙여 저장함. 같은 이름이면 덮어씀.</small></div>
-<div style="grid-column:1/-1"><small>저장된 프리셋:</small> {presets}</div></fieldset></form>
-<p><input type="file" id="up" multiple> <button type="button" onclick="upload()">업로드</button> <span id="upst"></span>
-<br><small>업로드한 파일은 uploads/ 에 저장되어 위 목록에 나타남. 검색 폴더:
-{e(", ".join(str(d.relative_to(ROOT)) if d.is_relative_to(ROOT) else str(d) for d in SCAN_DIRS))}</small></p>
-<div class="bar"><input id="q" placeholder="파일·템플릿 검색" size="24"><select id="fs" style="min-width:0">
-<option value="">전체</option><option value="ok">정상</option><option value="err">오류</option>
-<option value="fail">실패·취소</option><option value="run">대기·실행 중</option></select>
+    presets = "".join(
+        f'<span class="chip">{e(n)} <a href="/presets/{urllib.parse.quote(n)}.json" download="{e(n)}.json">JSON</a>'
+        f'<button class="sm danger" formaction="/preset_delete" name="del" value="{e(n)}" formnovalidate '
+        f'aria-label="프리셋 {e(n)} 삭제" onclick="return confirm(\'프리셋 {e(n)} 을(를) 삭제할까요?\')">삭제</button></span>'
+        for n in tpls if n not in BUILTIN) or "<small>없음</small>"
+    dirs = e(", ".join(str(d.relative_to(ROOT)) if d.is_relative_to(ROOT) else str(d) for d in SCAN_DIRS))
+    return head("VQA 테스트", """.cols{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px}
+@media(max-width:800px){.cols{grid-template-columns:1fr}}
+.lbl{display:block;font-weight:600;font-size:13px;margin-bottom:4px}
+select[multiple]{width:100%;padding:4px;font-family:var(--mono);font-size:13px}
+.side{display:flex;flex-direction:column;gap:10px}.side select{width:100%}.side hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.up{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.up input{flex:1;min-width:0}
+details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}summary{font-weight:600}
+.params{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin-top:12px}
+.params>div{background:var(--soft);border-radius:8px;padding:8px 10px}
+.params label{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:13px;font-weight:600}
+.params label.chk{justify-content:flex-start}
+.params input:not([type=checkbox]){width:88px;text-align:right;font-family:var(--mono)}
+.params small{margin-top:2px;font-size:12px;line-height:1.4}
+.presets{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.chip{display:inline-flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:2px 3px 2px 12px}
+.chip button{border-radius:999px}
+td.links a{margin-right:6px;font-size:13px}a.play{font-weight:600}
+td small.mono{font-size:12px;margin-top:2px}.clip{max-width:360px;overflow-wrap:anywhere}
+.empty{text-align:center;color:var(--muted);padding:32px}""") + f"""
+<header><h1>VQA 테스트</h1><span class="muted">영상 품질 검사 · 내부 테스트용</span></header><main>
+<form class="card" method="post" action="/run"><h2>새 실행</h2>
+<div class="cols"><div><label class="lbl" for="file">파일 <small style="display:inline">Ctrl/Shift로 여러 개 선택 · 차례로 실행됨</small></label>
+<select id="file" name="file" multiple size="10" required>{opts}</select><small>검색 폴더: {dirs}</small></div>
+<div class="side"><div><label class="lbl" for="tpl">템플릿 / 프리셋</label><select id="tpl" name="template">{topts}</select></div>
+<label><input type="checkbox" name="pvq">PVQ (4024) 포함 <small style="display:inline">· 느림</small></label>
+<button class="primary">선택한 파일 실행</button><hr>
+<div><span class="lbl">파일 업로드</span><div class="up"><input type="file" id="up" multiple aria-label="업로드할 파일">
+<button type="button" onclick="upload()">업로드</button></div>
+<small id="upst" aria-live="polite">uploads/ 에 저장되어 파일 목록에 나타남</small></div></div></div>
+<details open><summary>파라미터 <small style="display:inline">· 템플릿/프리셋을 바꾸면 그 값으로 초기화됨, 항목에 마우스를 올리면 설명</small></summary>
+<div class="params">{fields}</div>
+<div class="presets"><input name="preset_name" placeholder="프리셋 이름" maxlength="40" aria-label="프리셋 이름">
+<button formaction="/preset" formnovalidate>현재 값 저장</button><small>같은 이름이면 덮어씀 ·</small>
+<span class="lbl" style="margin:0">저장된 프리셋</span>{presets}</div></details></form>
+<section class="card"><h2>실행 이력</h2>
+<div class="toolbar"><input id="q" class="grow" placeholder="파일·템플릿 검색" aria-label="이력 검색">
+<select id="fs" aria-label="결과 필터"><option value="">전체 결과</option><option value="ok">정상</option>
+<option value="err">오류</option><option value="fail">실패·취소</option><option value="run">대기·실행 중</option></select>
 <button type="button" onclick="compare()">선택 항목 비교</button></div>
-<table><thead><tr><th></th><th>시작</th><th>파일</th><th>템플릿</th><th>소요</th><th>결과</th><th>리포트</th><th></th></tr></thead>
-<tbody id="rows">{rows_html()}</tbody></table>
+<div class="tbl"><table><thead><tr><th></th><th>시작</th><th>파일</th><th>템플릿</th><th>소요</th><th>결과</th><th>리포트</th><th></th></tr></thead>
+<tbody id="rows">{rows_html()}</tbody></table></div></section></main>
 <script>const B={json.dumps(tpls, ensure_ascii=False)};const T=document.querySelector('[name=template]');
 const tb=document.getElementById('rows'),Q=document.getElementById('q'),FS=document.getElementById('fs');
 function fill(){{for(const[k,v]of Object.entries(B[T.value])){{const i=document.querySelector('[name='+k+']');
@@ -377,36 +446,53 @@ def view_page(rid):
                 continue
             s, en = i["start_s"], i.get("end_s") or i["start_s"]
             th = out / "thumbs" / f"{int(round(s, 1) * 1000)}.jpg"
-            img = f'<img src="/runs/{rid}/thumbs/{th.name}" loading="lazy">' if th.exists() else ""
-            lis += (f'<li><a href="#" data-t="{s}" data-e="{en}">{img}{s:.3f}s ~ {en:.3f}s</a>'
-                    f'{" ch" + e(str(i["channel"])) if i.get("channel") is not None else ""}'
-                    f'{" <small>" + e(i["note"]) + "</small>" if i.get("note") else ""}</li>')
+            img = (f'<img src="/runs/{rid}/thumbs/{th.name}" loading="lazy" alt="">' if th.exists()
+                   else '<span class="noimg"></span>')
+            lis += (f'<li><a href="#" data-t="{s}" data-e="{en}">{img}<span><span class="num">{s:.3f}s ~ {en:.3f}s</span>'
+                    f'{" · ch" + e(str(i["channel"])) if i.get("channel") is not None else ""}'
+                    f'{"<small>" + e(i["note"]) + "</small>" if i.get("note") else ""}</span></a></li>')
             if dur > 0:
                 marks += (f'<span class="mk {cls}" data-t="{s}" data-e="{en}" title="{e(it["id"])} {e(it["name"])} {s:.3f}s"'
                           f' style="left:{s / dur * 100:.3f}%;width:{max(0.0, (en - s) / dur * 100):.3f}%"></span>')
         more = " <small>(일부만 표시)</small>" if it.get("truncated") else ""
-        items += f'<h4><span class="{cls}">{e(it["status"])}</span> {e(it["id"])} {e(it["name"])}{more}</h4><ul>{lis}</ul>'
+        items += (f'<h3><span class="{cls}">{e(it["status"])}</span> <span class="mono">{e(it["id"])}</span> '
+                  f'{e(it["name"])} <small>{len(it["instances"])}건{more}</small></h3><ul>{lis}</ul>')
     has_v = (out / "preview.mp4").exists()
     video = (f'<video id="v" src="/runs/{rid}/preview.mp4" controls preload="auto"></video>' if has_v
-             else "<p class='err'>미리보기 영상 없음(생성 실패 또는 영상 없음)</p>")
-    wave = (f'<img id="wave" class="seek" src="/runs/{rid}/wave.jpg" title="오디오 파형(누르면 이동)">'
+             else "<p><span class='err'>미리보기 영상 없음</span> <small>생성 실패 또는 영상 트랙 없음</small></p>")
+    wave = (f'<img id="wave" class="seek" src="/runs/{rid}/wave.jpg" alt="오디오 파형" title="오디오 파형(누르면 이동)">'
             if (out / "wave.jpg").exists() else "")
-    return f"""<!doctype html><html><head><meta charset="utf-8"><title>VQA 리포트 재생</title><style>{CSS}
-body{{max-width:1400px}}.wrap{{display:flex;gap:16px;align-items:flex-start}}
-.player{{position:sticky;top:10px;flex:3}}video{{width:100%;background:#000}}.list{{flex:2;max-height:92vh;overflow:auto}}
-ul{{margin:4px 0 10px;padding-left:0;list-style:none}}li{{margin:3px 0}}li img{{width:96px;vertical-align:middle;margin-right:6px}}
-a.cur{{background:#ffe08a}}.tl{{position:relative;height:18px;background:#eee;margin-top:4px;cursor:pointer}}
-.mk{{position:absolute;top:0;bottom:0;min-width:3px;opacity:.75}}.mk.err{{background:#e00}}.mk.warn{{background:#c80}}
-.mk.ok{{background:#118811}}#ph{{position:absolute;top:-2px;bottom:-2px;width:2px;background:#000;pointer-events:none}}
-#wave{{width:100%;height:60px;display:block;cursor:pointer}}</style></head><body>
-<h3>{e(m["input"])} <small>{e(m["template"])} · {e(m["started"])} ·
-<a href="/runs/{rid}/report.html" target="_blank">HTML 리포트</a></small></h3>
-<div class="wrap"><div class="player">{video}
-<div class="tl seek" id="tl" title="검출 구간(누르면 이동)">{marks}<i id="ph"></i></div>{wave}
-<p><label><input type="checkbox" id="loop"> 구간 반복</label>
-<button type="button" onclick="step(-1)">◀ 1프레임</button> <button type="button" onclick="step(1)">1프레임 ▶</button>
-<span id="now"></span><br><small>단축키: , / . 프레임 이동, 스페이스 재생/정지. 구간 반복은 마지막으로 누른 구간을 반복함.</small></p></div>
-<div class="list">{items or "<p>검출 항목 없음</p>"}</div></div>
+    return head("VQA 리포트 재생", """main{max-width:1600px}
+.wrap{display:grid;grid-template-columns:minmax(0,3fr) minmax(300px,2fr);gap:16px;align-items:start}
+@media(max-width:900px){.wrap{grid-template-columns:1fr}}
+.player{position:sticky;top:12px}video{width:100%;display:block;background:#000;border-radius:6px}
+.lab{font-size:12px;color:var(--muted);margin:10px 0 4px}
+.tl{position:relative;height:22px;background:var(--soft);border:1px solid var(--line);border-radius:4px;cursor:pointer}
+.mk{position:absolute;top:2px;bottom:2px;min-width:3px;padding:0;border-radius:2px;opacity:.8}
+.mk.err{background:var(--err)}.mk.warn{background:var(--warn)}.mk.ok{background:var(--ok)}.mk:hover{opacity:1}
+#ph{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--fg);pointer-events:none}
+#wave{width:100%;height:56px;display:block;cursor:pointer;border-radius:4px;background:#000}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}#now{margin-left:auto}
+.list{max-height:calc(100vh - 110px);overflow:auto;padding:0}
+.list h3{position:sticky;top:0;z-index:1;background:var(--card);margin:0;padding:10px 16px;font-size:14px;
+border-bottom:1px solid var(--line)}
+ul{margin:0;padding:6px 8px 10px;list-style:none}
+li a{display:flex;gap:10px;align-items:center;padding:4px 8px;border-radius:6px;color:inherit;text-decoration:none;
+border-left:3px solid transparent;transition:background .15s}
+li a:hover{background:var(--soft)}li a.cur{background:var(--hl);border-left-color:var(--pri)}
+li img,.noimg{width:112px;aspect-ratio:16/9;object-fit:cover;border-radius:4px;background:#000;flex:none}""") + f"""
+<header><a class="back" href="/">← 목록</a><h1>{e(m["input"].rpartition("/")[2])}</h1>
+<span class="muted">{e(m["input"])} · {e(m["template"])} · {e(m["started"])}</span>
+<a href="/runs/{rid}/report.html" target="_blank">HTML 리포트</a></header>
+<main><div class="wrap"><div class="player card">{video}
+<div class="lab">검출 구간 <small style="display:inline">· 막대를 누르면 그 위치로 이동</small></div>
+<div class="tl seek" id="tl">{marks}<i id="ph"></i></div>{'<div class="lab">오디오 파형</div>' + wave if wave else ""}
+<div class="ctl"><label><input type="checkbox" id="loop">구간 반복</label>
+<button type="button" onclick="step(-1)" aria-label="이전 프레임">◀ 1프레임</button>
+<button type="button" onclick="step(1)" aria-label="다음 프레임">1프레임 ▶</button>
+<span id="now" class="num" aria-live="off"></span></div>
+<small>단축키 <kbd>,</kbd> <kbd>.</kbd> 프레임 이동 · <kbd>Space</kbd> 재생/정지 · 구간 반복은 마지막으로 누른 구간을 반복함</small></div>
+<div class="list card">{items or '<p class="empty" style="padding:24px">검출 항목 없음</p>'}</div></div></main>
 <script>const v=document.getElementById('v'),fps={fps},dur={dur};let A=null,E=null;
 function step(n){{if(!v)return;v.pause();v.currentTime=Math.max(0,v.currentTime+n/fps);}}
 document.querySelectorAll('[data-t]').forEach(a=>a.onclick=ev=>{{ev.preventDefault();ev.stopPropagation();if(!v)return;
@@ -437,22 +523,29 @@ def compare_page(rids):
             n = len(it.get("instances") or [])
             d[it["id"]] = (it["status"], f'{n}{"+" if it.get("truncated") else ""}')
         cols.append(d)
-    head = "".join(f'<th>{e(m["input"])}<br><small>{e(m["template"])}'
-                   + "".join(f" {e(k)}={e(str(v))}" for k, v in m.get("changed", {}).items())
-                   + f'<br>{e(m["started"])} · <a href="/view/{rid}" target="_blank">재생</a></small></th>'
-                   for rid, m, _ in runs)
+    ths = "".join(f'<th><span class="fn">{e(m["input"].rpartition("/")[2])}</span><small>{e(m["template"])}'
+                  + "".join(f" {e(k)}={e(str(v))}" for k, v in m.get("changed", {}).items())
+                  + f'</small><small class="num">{e(m["started"])} · <a href="/view/{rid}" target="_blank">재생</a></small></th>'
+                  for rid, m, _ in runs)
     body = ""
     for i in sorted(names, key=lambda x: [int(p) if p.isdigit() else p for p in re.split(r"[.]", x)]):
         cells = [c.get(i, ("-", "")) for c in cols]
         diff = len(set(cells)) > 1
-        tds = "".join(f'<td><span class="{ {"ERROR": "err", "OK": "ok"}.get(s, "")}">{e(s)}</span>'
-                      f'{" " + n + "건" if n and n != "0" else ""}</td>' for s, n in cells)
-        body += f'<tr class="{"diff" if diff else "same"}"><td>{e(i)}</td><td>{e(names[i])}</td>{tds}</tr>'
-    return f"""<!doctype html><html><head><meta charset="utf-8"><title>VQA 결과 비교</title><style>{CSS}
-body{{max-width:1400px}}tr.diff{{background:#fff3cd}}</style></head><body><h3>결과 비교</h3>
-<label><input type="checkbox" onchange="document.querySelectorAll('tr.same').forEach(r=>r.hidden=this.checked)">
-다른 항목만 보기</label>
-<table><thead><tr><th>ID</th><th>항목</th>{head}</tr></thead><tbody>{body}</tbody></table></body></html>"""
+        tds = "".join(f'<td><span class="{ {"ERROR": "err", "OK": "ok", "WARNING": "warn"}.get(s, "na")}">{e(s)}</span>'
+                      f'{" <span class=num>" + n + "건</span>" if n and n != "0" else ""}</td>' for s, n in cells)
+        body += (f'<tr class="{"diff" if diff else "same"}"><td class="num">{e(i)}</td><td>{e(names[i])}'
+                 f'{" <small style=display:inline>· 다름</small>" if diff else ""}</td>{tds}</tr>')
+    ndiff = body.count('class="diff"')
+    return head("VQA 결과 비교", """main{max-width:1600px}.fn{display:block;color:var(--fg);font-size:13px}
+th small{display:block;font-weight:400}.na{color:var(--muted);font-size:12px}
+tr.diff td{background:var(--hl)}tr.diff td:first-child{box-shadow:inset 3px 0 var(--warn)}
+.tbl{max-height:calc(100vh - 170px)}""") + f"""
+<header><a class="back" href="/">← 목록</a><h1>결과 비교</h1>
+<span class="muted">실행 {len(runs)}개 · 다른 항목 {ndiff}개</span></header>
+<main><section class="card"><div class="toolbar"><label><input type="checkbox"
+onchange="document.querySelectorAll('tr.same').forEach(r=>r.hidden=this.checked)">다른 항목만 보기</label></div>
+<div class="tbl"><table><thead><tr><th>ID</th><th>항목</th>{ths}</tr></thead><tbody>{body}</tbody></table></div>
+</section></main></body></html>"""
 
 
 class Handler(SimpleHTTPRequestHandler):
