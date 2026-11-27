@@ -1,3 +1,12 @@
+// probe.cpp: 102 Quick Scan / 102-D "재생 불가 진단" 구현.
+// 파이프라인 첫 단계로, 본 분석 전에 파일이 재생/분석 가능한지 싼 비용으로 판정한다.
+// 흐름(probe()): 크기 확인 -> 앞 4 MB 읽기 -> 매직 바이트로 형식 판별 -> 확장자 일치 검사(D03)
+//   -> 형식별 구조 진단(TS/MP4/MXF/PS/HLS) -> Stop이 없으면 libav로 짧은 디코드 시험(D60~D62).
+// 각 진단은 Finding(code, msg, pos, action)을 쌓고, action이 Warn/Partial/Stop 중 무엇인지는
+// "나머지 검사를 계속해도 되는가"로 결정한다:
+//   Warn    = 경고만, 모든 검사 계속
+//   Partial = 일부 스트림/구간만 쓸 수 없음 (나머지는 검사 가능)
+//   Stop    = 재생/분석 불가, 품질 검사 생략
 #include "probe.h"
 
 #include <algorithm>
@@ -17,6 +26,9 @@ extern "C" {
 
 namespace {
 
+// 상수: kHead = 파일 앞에서 읽는 바이트 수(4 MiB; 형식 판별, TS 구조 스캔, MXF/PS 헤더 탐색에 공용).
+// kMoovMax = 이보다 큰 moov 박스는 메모리에 올려 파싱하지 않음(진단 생략). kTooSmall = 이보다 작으면 D01
+// (단 HLS 플레이리스트는 원래 작으므로 제외). kDecodeS = D62 판정에 쓰는 "처음 N초"(초 단위).
 constexpr long long kHead = 4 << 20;       // bytes of TS structure scanned
 constexpr long long kMoovMax = 64 << 20;   // larger moov boxes are not parsed
 constexpr long long kTooSmall = 1024;
@@ -24,9 +36,11 @@ constexpr double kDecodeS = 5.0;           // D62: first N seconds
 
 using A = Finding::Action;
 
+// be32/be64: big-endian(네트워크 바이트 순서) 정수 읽기. MP4 박스 크기, MXF 길이 등에 사용.
 uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 uint64_t be64(const uint8_t* p) { return uint64_t(be32(p)) << 32 | be32(p + 4); }
 
+// hex: PID/stream_type 등을 "0x0011" 형태(최소 4자리)로 표기 (메시지용).
 std::string hex(long long v) {
     char s[24];
     std::snprintf(s, sizeof s, "0x%04llx", v);
@@ -35,6 +49,14 @@ std::string hex(long long v) {
 
 // ---- format detection ----
 
+// magic: 파일 앞부분 h(최대 4 MiB)의 매직 바이트로 컨테이너 형식을 판별한다.
+// 반환: "hls","mp4","ts","m2ts","ps","wav","avi","mkv","mxf" 또는 ""(불명). 판별 순서가 곧 우선순위:
+//  1) HLS: "#EXTM3U"(UTF-8 BOM 허용)  2) MP4: offset 4에 ftyp/moov/mdat/moof/free/wide/skip 박스 타입
+//  3) TS/M2TS: 파일 맨 앞에서 sync(0x47)가 5패킷 연속 일치. 188바이트면 ts(offset 0),
+//     192바이트면 m2ts(4바이트 TP_extra_header 뒤 offset 4에서 sync)
+//  4) PS: 00 00 01 BA(pack start code)  5) RIFF/WAVE, RIFF/AVI , EBML(1A 45 DF A3, mkv/webm)
+//  6) MXF: SMPTE UL 앞부분을 파일 앞 64 KB 안에서 검색(run-in 허용)
+//  7) 마지막으로, 앞에 쓰레기 바이트가 있는 TS를 찾음(이 경우 offset != 0이므로 D10으로 별도 보고됨).
 std::string magic(const std::vector<uint8_t>& h) {
     const uint8_t* b = h.data();
     size_t n = h.size();
@@ -58,6 +80,9 @@ std::string magic(const std::vector<uint8_t>& h) {
     return "";
 }
 
+// ext_formats: 확장자(대소문자 무시)가 가질 수 있는 형식을 " ts m2ts " 처럼 공백으로 감싼 문자열로 반환.
+// 호출 측이 " <format> "을 strstr로 찾아 D03(확장자-실제 형식 불일치) 여부를 판단한다.
+// 모르는 확장자는 nullptr -> 검사하지 않음.
 // Formats an extension may legitimately hold; unknown extensions are not checked.
 const char* ext_formats(std::string e) {
     for (auto& c : e) c = std::tolower((unsigned char)c);
@@ -74,6 +99,15 @@ const char* ext_formats(std::string e) {
 
 // ---- TS ----
 
+// ts_diag: TS/M2TS 진단. ts_check()를 앞 4 MB(kHead)로 제한 실행하고 그 결과를 D-코드로 번역한다.
+//  D10 = TS sync 손실(300.1.1 항목의 인스턴스를 그대로 사용; 앞에 쓰레기가 있거나 중간에 sync를 잃음)
+//  D11 = PAT 없음: 앞 4 MB 안에 CRC가 맞는 PID 0 섹션이 없음
+//  D12 = PAT에는 있으나 유효한 PMT 섹션이 없는 PMT PID
+//  D13 = PMT에 선언됐지만 그 PID의 패킷이 하나도 없는 ES
+//  D14 = 스크램블(transport_scrambling_control != 0) ES. 일부 ES만이면 Partial, 패킷이 있는
+//        모든 ES가 스크램블이면 Stop으로 승격(복호 불가이므로 분석 의미 없음)
+//  D15 = 파일 길이가 패킷 크기의 배수가 아님 -> 마지막 패킷 잘림
+// 모두 기본 Partial이며 pos는 파일 byte offset.
 void ts_diag(const std::string& path, long long size, ProbeResult& r) {
     TsResult t = ts_check(path, kHead);
     for (const auto& i : t.items[0].instances) r.findings.push_back({"D10", "TS sync 손실: " + i.note, i.pos, A::Partial});
@@ -91,10 +125,14 @@ void ts_diag(const std::string& path, long long size, ProbeResult& r) {
             r.findings.push_back({"D14", "스크램블 ES (PID " + hex(e.pid) + ", " + std::to_string(e.scrambled * 100 / e.packets) + " % 패킷)", -1, A::Partial});
         }
     }
+    // 패킷이 존재하는 ES가 전부 스크램블이면 D14를 Stop으로 승격.
     if (scrambled && scrambled == present)
         for (auto& f : r.findings)
             if (f.code == "D14") f.action = A::Stop;
     // Last packet cut mid-way (only structure-visible truncation; packet-aligned cuts are not detectable here).
+    // D15: 파일 앞 64 KB에서 첫 sync 위치(start)를 다시 찾는다. M2TS(192)는 sync가 패킷 시작보다
+    // 4바이트 뒤이므로 start = q0 - 4. (파일 크기 - start) % 패킷크기 가 0이 아니면 마지막 패킷이 중간에 잘린 것.
+    // pos는 잘린 마지막 패킷의 시작 offset(= size - 나머지 바이트).
     if (t.packet_size) {
         std::vector<uint8_t> h(1 << 16);
         std::ifstream f(path, std::ios::binary);
@@ -111,6 +149,11 @@ void ts_diag(const std::string& path, long long size, ProbeResult& r) {
 
 // ---- MP4 ----
 
+// Trak: moov 안의 trak 하나에서 샘플 테이블(stbl) 진단에 필요한 정보만 모은 구조체.
+//  stsd/stsz/stco = 각각 sample description / sample size / chunk offset 박스가 있었는지(필수 박스 검사, D22)
+//  const_size = stsz의 고정 샘플 크기(0이면 sizes[]에 샘플별 크기), count = 샘플 수
+//  chunks = stco(32bit)/co64(64bit)의 청크 파일 offset들
+//  stsc = (first_chunk, samples_per_chunk) 런: 어느 청크부터 청크당 샘플 수가 얼마인지
 struct Trak {
     bool stsd = false, stsz = false, stco = false;
     uint32_t const_size = 0, count = 0;
@@ -118,11 +161,15 @@ struct Trak {
     std::vector<uint64_t> chunks;
     std::vector<std::pair<uint32_t, uint32_t>> stsc;  // first_chunk (1-based), samples_per_chunk
 };
+// Moov: moov 파싱 결과. traks = trak 목록, enc = 암호화 단서(encv/enca 샘플 엔트리와 schm 타입, 또는 "pssh"); 비어 있으면 비암호화.
 struct Moov {
     std::vector<Trak> traks;
     std::string enc;
 };
 
+// sample_entries: stsd 박스 본문(b, n)을 훑어 암호화된 샘플 엔트리(encv/enca)를 찾는다.
+// 찾으면 m.enc에 엔트리 타입과 그 안의 schm(scheme type, 예: cenc) 값을 기록. 8은 stsd의
+// version/flags(4) + entry_count(4)를 건너뛰는 값.
 void sample_entries(const uint8_t* b, size_t n, Moov& m) {
     for (size_t i = 8; i + 8 <= n;) {
         size_t sz = be32(b + i);
@@ -136,6 +183,12 @@ void sample_entries(const uint8_t* b, size_t n, Moov& m) {
     }
 }
 
+// walk: MP4 박스 트리를 재귀로 순회하며 Moov m을 채운다. p[0..n)은 박스들이 나열된 영역,
+// t는 현재 속한 trak(최상위 moov 직속이면 nullptr).
+// 박스 헤더: size(4, big-endian) + type(4). size==1이면 뒤에 64bit largesize(헤더 16바이트),
+// size==0이면 "부모 영역 끝까지". 크기가 비정상(헤더보다 작거나 영역 초과)이면 파싱을 중단(조용히 return).
+// 내려가는 컨테이너: trak, mdia, minf, stbl. 수집: pssh(DRM 단서), stsd, stsz/stz2, stco/co64, stsc.
+// stsz/stco/stsc 본문은 version/flags(4) 다음에 필드가 오므로 b+4, b+8 등의 offset이 나온다.
 void walk(const uint8_t* p, size_t n, Moov& m, Trak* t) {
     for (size_t i = 0; i + 8 <= n;) {
         uint64_t sz = be32(p + i);
@@ -181,6 +234,11 @@ void walk(const uint8_t* p, size_t n, Moov& m, Trak* t) {
     }
 }
 
+// chunk_past_eof: 샘플 테이블로 각 청크의 끝 위치를 계산해, 청크 끝이 파일 크기(size)를 넘는
+// 첫 청크의 시작 offset을 반환한다(없으면 -1). 파일이 중간에 잘렸는데 moov는 온전한 경우를 잡는 용도.
+// 계산: 청크 k의 샘플 수는 stsc 런에서 결정(런 인덱스 e를 k+1 기준으로 전진), 샘플 크기 합은
+// 고정 크기면 const_size*n, 아니면 sizes[]의 해당 구간 합. 남은 샘플 수(total - s)를 넘지 않게 제한한다.
+// 청크 끝 = chunks[k] + 합.
 // Byte offset of the first chunk whose samples end past EOF, -1 if none.
 long long chunk_past_eof(const Trak& t, long long size) {
     uint64_t total = t.sizes.empty() ? t.count : t.sizes.size(), s = 0;
@@ -196,6 +254,15 @@ long long chunk_past_eof(const Trak& t, long long size) {
     return -1;
 }
 
+// mp4_diag: MP4/MOV 진단.
+//  1단계: 최상위 박스를 파일 전체에 걸쳐 헤더만 읽으며(seek) 순회. moov/mdat/moof 존재 여부를 기록.
+//    D21 = 최상위 박스 크기가 헤더보다 작거나 파일 끝을 넘음(전송/기록 중단으로 잘림). Partial. 순회 중단.
+//  2단계: moov가 없으면 Stop. moof만 있으면 D24(fMP4인데 init segment(moov) 없음),
+//    그 외 D20(moov 없음; mdat만 있으면 "녹화·전송 중단 추정" - moov는 보통 녹화 종료 시 기록되므로).
+//  3단계: moov를 통째로 읽어 walk() 파싱(kMoovMax 초과면 생략).
+//    D23 = 암호화(encv/enca/pssh) -> Stop (복호 불가).
+//    D22 = trak에 stsd/stsz/stco(co64) 중 필수 박스 누락 -> Partial (그 trak은 샘플 위치를 알 수 없음).
+//    D21 = 샘플 테이블상 청크가 파일 끝을 넘음(mdat 잘림) -> Partial, pos는 해당 청크 offset.
 void mp4_diag(const std::string& path, long long size, ProbeResult& r) {
     std::ifstream f(path, std::ios::binary);
     bool moov = false, mdat = false, moof = false;
@@ -252,6 +319,15 @@ void mp4_diag(const std::string& path, long long size, ProbeResult& r) {
 
 // ---- short decode (D60..D62) ----
 
+// decode_diag: libav로 파일을 열어 각 영상/오디오 스트림의 첫 프레임이 실제로 디코딩되는지 시험.
+// 컨테이너 구조가 멀쩡해도 코덱 문제로 재생이 안 되는 경우를 잡는다. Stop 판정이 없을 때만 호출됨(HLS 제외).
+//  D62 = libav가 파일을 열지 못함(Stop), 또는 스트림이 첫 kDecodeS(5)초 안에 디코딩된 프레임을 못 냄(Partial)
+//  D60 = 디코더가 없는 코덱(Partial), 또는 영상/오디오 스트림이 하나도 없음(Stop)
+//  D61 = 코덱 파라미터 없음(해상도 또는 sample_rate/채널 수가 0) 혹은 디코더 open 실패(Partial)
+// 절차: 스트림별로 디코더를 열고(pending=아직 판정 안 된 스트림 수) 패킷을 최대 20000개까지 읽는다.
+// 패킷의 pts가 스트림 시작 + 5초를 넘으면 그 스트림은 expired(포기), 프레임이 하나 나오면 done.
+// 마지막에 flush(null 패킷)해서 지연된 프레임을 한 번 더 시도. 마지막으로 "문제 있는 스트림 수 == 총 스트림 수"
+// (= 쓸 수 있는 스트림이 하나도 없음)이면 모든 finding을 Stop으로 승격한다.
 void decode_diag(const std::string& path, ProbeResult& r) {
     AVFormatContext* fc = nullptr;
     if (avformat_open_input(&fc, path.c_str(), nullptr, nullptr) < 0) {
@@ -325,6 +401,13 @@ void decode_diag(const std::string& path, ProbeResult& r) {
 const uint8_t kPart[] = {0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0D, 0x01, 0x02, 0x01, 0x01};
 const uint8_t kRip[] = {0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0D, 0x01, 0x02, 0x01, 0x01, 0x11, 0x01, 0x00};
 
+// mxf_diag: MXF 진단. MXF는 KLV(Key 16바이트 + BER Length + Value) 나열 구조.
+//  D30 = 앞 4 MB(head)에서 Header Partition Pack(키 바이트 13 == 0x02)을 못 찾음 -> Stop
+//  D31 = 헤더부터 KLV를 하나씩 따라가다 구조가 깨짐/마지막 KLV가 파일 끝을 넘음(Partial, pos=문제 KLV 위치),
+//        또는 구조는 온전하나 Footer Partition(0x04)도 Random Index Pack(RIP)도 없음 -> 기록 미완료 추정(Warn).
+// BER 길이: 첫 바이트 < 0x80이면 그 값이 길이(1바이트), 아니면 하위 7비트만큼의 바이트가 길이(최대 8바이트 -> ll<=9).
+// 키 앞 4바이트(06 0E 2B 34, SMPTE UL 프리픽스)가 아니면 "KLV 키가 아님".
+// RIP 확인: 파일 마지막 4바이트 = RIP 전체 길이(big-endian)이므로 size-n 위치의 키가 kRip과 같은지 본다.
 void mxf_diag(const std::string& path, long long size, const std::vector<uint8_t>& head, ProbeResult& r) {
     auto it = std::search(head.begin(), head.end(), kPart, kPart + sizeof kPart);
     long long pos = it - head.begin();
@@ -375,6 +458,8 @@ void mxf_diag(const std::string& path, long long size, const std::vector<uint8_t
 
 // ---- PS (D40) ----
 
+// ps_diag: MPEG Program Stream 진단. 앞 4 MB 안에서 pack start code(00 00 01 BA)를 최대 2개까지 센다.
+// 64 KB보다 큰 파일인데 1개뿐이면 D40(pack header가 반복되지 않음 = PS 구조가 아니거나 손상) Partial.
 void ps_diag(long long size, const std::vector<uint8_t>& head, ProbeResult& r) {
     static const uint8_t pack[] = {0x00, 0x00, 0x01, 0xBA};
     int n = 0;
@@ -385,6 +470,14 @@ void ps_diag(long long size, const std::vector<uint8_t>& head, ProbeResult& r) {
 
 // ---- HLS (D50): playlist syntax, segment files, encryption ----
 
+// hls_diag: HLS 플레이리스트(.m3u8)를 텍스트로 한 줄씩 검사. 모두 D50.
+//  - 문법: #EXTINF / #EXT-X-STREAM-INF 태그 다음에는 URI 줄이 와야 하고(want_uri), 태그 없는 URI도 오류,
+//    미디어 플레이리스트(master가 아님)에는 #EXT-X-TARGETDURATION 필요 -> Warn
+//  - #EXT-X-KEY가 METHOD=NONE이 아니면 암호화 -> Stop
+//  - 세그먼트/변형 스트림 URI가 하나도 없으면 Stop
+//  - 로컬 세그먼트 파일(플레이리스트와 같은 폴더 기준 상대경로, 쿼리스트링 제거)이 없으면 D50:
+//    전부 없으면 Stop, 일부만 없으면 Partial. "://"가 있는 원격 URI는 가져오지 않고 건너뜀.
+// 세그먼트 내용 자체는 디코딩하지 않는다.
 void hls_diag(const std::string& path, ProbeResult& r) {
     std::ifstream f(path);
     std::string line, dir = path.substr(0, path.find_last_of("/\\") + 1), missing;
@@ -422,10 +515,17 @@ void hls_diag(const std::string& path, ProbeResult& r) {
 
 }  // namespace
 
+// ProbeResult::stop: Stop action finding이 하나라도 있으면 true (이후 품질 검사 생략 신호).
 bool ProbeResult::stop() const {
     return std::any_of(findings.begin(), findings.end(), [](const Finding& f) { return f.action == A::Stop; });
 }
 
+// probe: 진단 진입점. 파일 전체 크기와 앞 min(size, 4 MiB) 바이트(head)를 읽은 뒤 순서대로 판정한다.
+//  D01 = 0바이트 파일, 또는 1024바이트 미만(HLS 제외) -> Stop, 이후 검사 없이 즉시 반환
+//  D02 = 형식 불명(매직 바이트 불일치) -> Stop. 앞 4096바이트가 전부 0x00이면 "전송 미완료 추정" 문구를 추가
+//  unsupported(wav/avi/mkv)면 비싼 진단 없이 반환(CLI가 별도로 거부함)
+//  D03 = 확장자가 알려진 것인데 실제 형식과 다름 -> Warn (검사는 계속)
+// 그 다음 형식별 진단을 호출하고, Stop이 없고 HLS가 아니면 짧은 디코드 시험(D60~D62)을 수행한다.
 ProbeResult probe(const std::string& path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) throw std::runtime_error("cannot open " + path);
@@ -467,6 +567,8 @@ ProbeResult probe(const std::string& path) {
     return r;
 }
 
+// probe_item: QC 항목 "102"(Quick_Scan) 생성. Warn은 제외하고 Partial/Stop finding마다 인스턴스를 하나 만든다.
+// Instance 필드는 {시작 시간 0, 끝 시간 0, (미사용) -1, byte 위치 f.pos, "Dxx 메시지"}. 시간은 파일 구조 진단이라 의미 없어 0.
 ItemResult probe_item(const ProbeResult& r) {
     std::vector<Instance> inst;
     for (const auto& f : r.findings)
@@ -474,6 +576,9 @@ ItemResult probe_item(const ProbeResult& r) {
     return make_item("102", "Quick_Scan", std::move(inst));
 }
 
+// probe_section: 리포트 섹션 "102-D"(재생 불가 진단) 생성. 첫 두 행은 format(없으면 "unknown")과
+// result: finding이 없으면 "ok", 있으면 가장 심각한 action(warn < partial < stop; enum 순서가 곧 심각도)의 이름.
+// 이후 finding마다 1행: 키 = D-코드, 값 = "메시지 [action]" + 위치가 있으면 " @byte offset".
 Section probe_section(const ProbeResult& r) {
     static const char* kAct[] = {"warn", "partial", "stop"};
     int worst = -1;

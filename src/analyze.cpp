@@ -1,3 +1,18 @@
+// analyze.cpp - 파일 하나를 한 번만 디코딩하면서 모든 원시 검출 결과(Detections)를 모으는 분석 단계.
+//
+// 파이프라인에서의 위치: [analyze()  <- 이 파일] -> 원시 구간/이벤트 -> judge(템플릿 임계값 적용) -> 리포트.
+// 여기서는 "판정"을 하지 않고, 시간(초) 단위의 원시 구간만 만든다. 템플릿 값(검출 임계값)은 필터 옵션과
+// 일부 사전 필터링(예: 짧은 무음 제거)에만 사용한다.
+//
+// 구조:
+//  - 스트림마다 Pipe 1개 = 디코더 + libavfilter 그래프. 비디오 스트림 1개, 오디오 스트림은 전부 각각 생성.
+//  - 필터가 검출 결과를 프레임 metadata(lavfi.*)에 실어 주면 collect()가 읽어서 구간(start/end)으로 변환.
+//    * blackdetect -> 4002.001 Black, freezedetect -> 4002.003 Freeze, silencedetect -> 6002 Silence,
+//      scdet -> 장면 전환(4022 Short Scene 입력), ebur128 -> 라우드니스/true peak (101 요약).
+//  - 필터가 못 하는 검사는 디코딩된 원본 프레임을 직접 본다: 컬러바(4012), 액티브 픽처(4023),
+//    매크로블로킹(4001.001), 클리핑(6001).
+//  - 디코더 에러(103)는 FFmpeg 로그 콜백과 프레임 플래그로 수집.
+//  - 모든 시간은 "기준 시각(start)"을 뺀 초 단위. 종료되지 않은 구간은 end == kOpen(무한대).
 #include "analyze.h"
 
 #include <algorithm>
@@ -24,22 +39,30 @@ extern "C" {
 
 namespace {
 
+// FFmpeg 에러 코드(AVERROR)를 문자열로 변환.
 std::string av_err(int e) {
     char buf[AV_ERROR_MAX_STRING_SIZE] = {};
     av_strerror(e, buf, sizeof buf);
     return buf;
 }
 
+// printf 형식 f로 double 값 하나를 std::string으로 포맷 (요약 문자열 생성용).
 std::string fmt(const char* f, double v) {
     char buf[64];
     std::snprintf(buf, sizeof buf, f, v);
     return buf;
 }
 
+// 6001 클리핑 검사용 채널별 상태: 임계값 이상 샘플이 연속되는 구간 하나를 추적.
+//  n: 연속된 임계값 이상 샘플 수, start: 구간 시작 시각(초), last: 직전 샘플 값(선형, 풀스케일=1.0),
+//  eq: 직전 값과 동일한 값이 연속된 횟수, same: 동일 값이 clip_samples 이상 연속됨(평평한 꼭대기),
+//  over: 한 샘플이라도 |x| > 1.0 (디코드 값이 풀스케일 초과).
 // Per-channel run of near-full-scale samples (6001).
 // same: clip_samples or more identical values in a row (flat top), not just near full scale.
 struct Run { int n = 0; double start = 0, last = 0; int eq = 0; bool same = false, over = false; };
 
+// 스트림 하나의 처리 상태: 디코더 + 필터 그래프 + 구간 검출용 "열린 구간" 시작 시각 + 통계 누적값.
+// 비디오/오디오 공용이며, video()로 구분한다. 필드 중 비디오 전용/오디오 전용은 아래 주석 참고.
 // One decoded stream feeding one filter graph (buffer -> filters -> buffersink).
 struct Pipe {
     AVStream* st = nullptr;
@@ -48,28 +71,43 @@ struct Pipe {
     AVFilterContext* src = nullptr;
     AVFilterContext* sink = nullptr;
     AVFilterContext* loud = nullptr;  // audio: second sink after ebur128
+    // 필터 그래프의 "가운데" 부분 문자열 (analyze()에서 스트림 종류별로 설정). 소스/싱크는 init_graph가 붙인다.
     std::string filters;  // middle of the graph, e.g. "blackdetect=...,freezedetect=..."
     std::string args;     // buffer source args the current graph was built with
+    // 이 값(초)보다 짧은 무음은 바로 버린다. black/freeze "with silence" 옵션이 켜져 있으면 짧은 것도 필요해서 0.
     double silence_min = 0;  // shorter silences are dropped right away (judge would drop them anyway)
+    // 아직 닫히지 않은(시작만 본) 구간의 시작 시각(초). black/freeze/colorbar/macroblock은 비디오용.
+    // silence_open은 채널별. 끝이 오면 구간으로 확정하고, EOF까지 열려 있으면 end=kOpen으로 내보낸다.
     std::optional<double> black_open, freeze_open, colorbar_open, mb_open;
     std::map<int, double> silence_open;  // channel (within this stream) -> start
+    // 이 오디오 스트림의 첫 채널이 리포트에서 갖는 번호(여러 스트림에 걸쳐 채널을 연속 번호로 매김).
     int ch_offset = 0;                   // first report channel of this audio stream
 
+    // [비디오 전용]
+    //  prev_thumb: 직전 프레임의 8x8 썸네일(컷 전후 비교용), ysum/usum/vsum: 샘플링한 Y/U/V 합계(101 평균용),
+    //  frames: 처리한 프레임 수, depth: 루마 비트 심도.
     // video
     std::array<uint8_t, 64> prev_thumb{};
     double ysum = 0, usum = 0, vsum = 0;
     long frames = 0;
     int depth = 8;
+    // [4001 매크로블로킹] 직전 프레임의 16x16 블록별 경계 강도 / 면적 임계값(%) / 디코더가 마지막으로
+    // 오류 프레임이라고 알린 시각(초). 초기값 -1e9는 "오류 없음".
     std::vector<float> mb_edge;  // 4001: previous frame's block edge strength
     double mb_area = 0.05, err_t = -1e9;  // area threshold (%); time of the last frame the decoder flagged
+    // [오디오 전용] 채널별 클리핑 상태, ebur128이 낸 마지막 라우드니스 값(문자열 그대로 보관).
+    //  loud_i: 통합 라우드니스(LUFS), loud_lra: 라우드니스 레인지(LU), true_peak: 선형 true peak.
     // audio
     std::vector<Run> runs;
     std::string loud_i, loud_lra, true_peak;
+    // [103 디코드 오류] log_mu가 logs를 보호한다(로그 콜백은 디코더 스레드에서 호출됨).
+    //  sent_t/sent_pos: 마지막으로 디코더에 보낸 패킷의 시각(초)/파일 내 바이트 위치(위치 추정에 사용).
     // 103: decoder log lines (from any decoder thread) and the last packet sent
     std::mutex log_mu;
     std::vector<std::string> logs;
     std::optional<double> sent_t;
     long long sent_pos = -1;
+    // 지금까지 디코딩된 프레임 끝 시각(초). 컨테이너가 길이를 모를 때 duration 대체값으로 사용.
     double last_end = 0;  // end of the latest decoded frame (duration fallback)
 
     ~Pipe() {
@@ -77,6 +115,7 @@ struct Pipe {
         avcodec_free_context(&dec);
     }
 
+    // 스트림 코덱에 맞는 디코더를 열기. thread_count=0은 FFmpeg가 CPU 수에 맞춰 자동 선택.
     void open_decoder() {
         const AVCodec* codec = avcodec_find_decoder(st->codecpar->codec_id);
         if (!codec) throw std::runtime_error("no decoder for stream " + std::to_string(st->index));
@@ -88,8 +127,11 @@ struct Pipe {
         if (int e = avcodec_open2(dec, codec, nullptr); e < 0) throw std::runtime_error("decoder: " + av_err(e));
     }
 
+    // 이 Pipe가 비디오 스트림인가.
     bool video() const { return st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO; }
 
+    // 첫 실제 프레임의 속성으로 buffer/abuffer 소스 인자 문자열을 만든다 (비디오: 크기/픽셀포맷/SAR,
+    // 오디오: 샘플레이트/포맷/채널 레이아웃). 이 문자열이 바뀌면 그래프를 다시 만든다.
     std::string graph_args(const AVFrame* f) const {
         char args[512];
         if (video()) {
@@ -106,6 +148,8 @@ struct Pipe {
         return args;
     }
 
+    // 그래프 구성: buffer(src) -> filters -> buffersink(sink). 오디오는 asplit 때문에 싱크가 2개
+    // ("out"=무음 검출 가지, "loud"=ebur128 가지). 구성 실패 시 필터 문자열과 함께 예외.
     // Built from real frame data; rebuilt when the format/size/layout changes mid-stream.
     void init_graph(const std::string& a) {
         args = a;
@@ -135,6 +179,8 @@ struct Pipe {
     }
 };
 
+// 103: 디코더(AVCodecContext)가 ERROR 이상으로 남긴 로그를 해당 Pipe의 logs에 모은다.
+// 디코더 스레드가 여러 개일 수 있으므로 mutex로 보호. 그 외 로그는 기본 로거로 전달.
 // 103: decoder messages of our pipes go to the pipe (any thread); everything else to the default logger.
 void log_cb(void* avcl, int level, const char* f, va_list vl) {
     const AVClass* cls = avcl ? *static_cast<const AVClass**>(avcl) : nullptr;
@@ -152,11 +198,14 @@ void log_cb(void* avcl, int level, const char* f, va_list vl) {
     av_log_default_callback(avcl, level, f, vl);
 }
 
+// RAII: 분석 동안만 FFmpeg 로그 콜백을 log_cb로 바꾸고, 끝나면 기본 콜백으로 복원.
 struct LogGuard {
     LogGuard() { av_log_set_callback(log_cb); }
     ~LogGuard() { av_log_set_callback(av_log_default_callback); }
 };
 
+// 디코드 오류 한 건을 추가. 직전 항목과 시각(t)과 종류(where)가 같으면 새로 만들지 않고 메시지만 덧붙인다
+// (최대 약 300자). pos는 파일 내 바이트 위치(모르면 -1).
 // Same position and kind as the previous entry: append to it (corrupt slices log many lines each).
 void add_error(Detections& d, double t, long long pos, const char* where, const std::string& msg) {
     if (!d.decode_errors.empty()) {
@@ -169,6 +218,8 @@ void add_error(Detections& d, double t, long long pos, const char* where, const 
     d.decode_errors.push_back({t, pos, where, msg});
 }
 
+// 디코더 스레드가 쌓아 둔 로그를 꺼내 오류 목록에 반영. 시각/위치는 "마지막으로 보낸 패킷" 기준의
+// 추정값이라 where="추정", 보낸 패킷이 없으면 "위치 미확인".
 void drain_logs(Pipe& p, Detections& d) {
     std::vector<std::string> logs;
     {
@@ -180,6 +231,9 @@ void drain_logs(Pipe& p, Detections& d) {
                   std::string(p.dec->codec->name) + ": " + m);
 }
 
+// 평면 YUV 프레임에서 루마 좌표 (x,y)의 샘플을 읽는 함수 객체. 반환은 항상 8비트(0..255)로 환산한 값.
+// operator()(c, x, y): c=0 Y, 1 U, 2 V. 크로마(c>0)는 서브샘플링 비율만큼 좌표를 줄여 읽는다.
+// 9~16비트 포맷은 16비트로 읽어 shift/depth를 적용해 8비트로 내림.
 // Planar YUV sample at luma coordinates (x, y), scaled to 8 bits. Only for planar_yuv() formats.
 struct Pix {
     const AVFrame* f;
@@ -193,11 +247,14 @@ struct Pix {
     }
 };
 
+// Pix로 읽을 수 있는 포맷인지 검사: 평면(planar), RGB/빅엔디안 아님, 성분 3개 이상, 루마 8~16비트.
 bool planar_yuv(const AVPixFmtDescriptor* d) {
     return d && (d->flags & AV_PIX_FMT_FLAG_PLANAR) && !(d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_BE)) &&
            d->nb_components >= 3 && d->comp[0].depth >= 8 && d->comp[0].depth <= 16;
 }
 
+// 프레임을 8x8 셀의 루마 썸네일(64바이트)로 축소. 프레임을 32x32 격자로 샘플링해 셀마다 4x4=16개 평균.
+// 동시에 같은 샘플의 Y/U/V를 p.ysum/usum/vsum에 누적한다(프레임당 1024개) -> analyze()의 평균 계산에 사용.
 // 8x8 luma thumbnail (4x4 samples per cell); also sums Y/U/V for the 101 averages.
 std::array<uint8_t, 64> thumb(const Pix& px, int w, int h, Pipe& p) {
     std::array<uint8_t, 64> t{};
@@ -216,6 +273,13 @@ std::array<uint8_t, 64> thumb(const Pix& px, int w, int h, Pipe& p) {
     return t;
 }
 
+// 4012 컬러바 판정. 프레임 높이 20%, 50% 두 줄에서 가로로 n등분(7=SMPTE, 8=EBU)한 막대를 검사한다.
+//  1) 막대 안쪽(좌우 1/5 여백 제외)의 루마 변동폭이 12 이하(평평함)
+//  2) 두 줄의 막대별 평균 Y/U/V 차이가 8 이하(세로 막대)
+//  3) 앞 7개 막대는 루마가 막대마다 4 이상 감소, 색차(U-128, V-128)가 cb/cr 표의 부호와 일치
+//     (부호 0인 막대는 |색차| < 8, 아닌 막대는 부호 방향으로 > 4)
+//  4) 8막대(EBU)는 마지막 막대가 7번째보다 루마가 4 이상 낮음(검정)
+// 값은 8비트 환산 기준이며 모두 경험적 허용치다.
 // 4012: SMPTE (7 bars) or EBU (8 bars) colour bars across rows at 20 % and 50 % height.
 bool colorbar(const Pix& px, int w, int h) {
     static const int cb[7] = {0, -1, 1, -1, 1, -1, 1}, cr[7] = {0, 1, -1, -1, 1, 1, -1};
@@ -253,6 +317,9 @@ bool colorbar(const Pix& px, int w, int h) {
     return false;
 }
 
+// 4023(화면 중앙 이탈)용 액티브 픽처 영역 누적. 줄/열의 평균 루마가 24를 넘으면(cropdetect와 같은 기준)
+// 그림이 있는 줄로 보고, 지금까지 본 모든 프레임에서의 최소/최대 좌표(합집합)를 d.crop_*에 넓혀 간다.
+// 해상도가 바뀌면 초기화. 2픽셀 간격으로만 샘플링한다.
 // 4023: grow the union of active picture (line average luma above 24 like cropdetect) over the file.
 // Only lines outside the current union are scanned, so the cost drops to zero once it is full frame.
 void grow_crop(const Pix& px, int w, int h, Detections& d) {
@@ -266,13 +333,18 @@ void grow_crop(const Pix& px, int w, int h, Detections& d) {
     for (int x = w - 1; x > d.crop_x2; --x) if (col(x)) { d.crop_x2 = x; break; }
 }
 
+// 필터가 내준 시각 문자열(초)을 숫자로 바꾸고 기준 시각(start)을 뺀다.
 double num(const char* s, double start) { return std::strtod(s, nullptr) - start; }
 
+// 프레임 metadata에서 key 값을 문자열로 가져온다 (없으면 nullptr).
 const char* meta(const AVFrame* f, const char* key) {
     const AVDictionaryEntry* e = av_dict_get(f->metadata, key, nullptr, 0);
     return e ? e->value : nullptr;
 }
 
+// 4001 매크로블로킹 검출 상수. kMb: 블록 크기(픽셀), kEdgeMin: 블록 경계 평균 밝기 차이(8비트 단위) 최소값,
+// kEdgeRatio: 경계가 블록 안쪽보다 몇 배 커야 하는지(디코더 오류 직후에는 kEdgeRatioErr로 완화),
+// kErrWindowS: 디코더가 오류를 보고한 뒤 완화 기준을 적용하는 시간 창(초).
 // 4001 (provisional; criteria open, see docs/research/4001-macroblocking-methods.md): a 16x16 luma block is
 // broken when its 4 edges jump much more than the pixels just inside them and did not one frame earlier
 // (grid-aligned and sudden). 4-connected broken blocks form one region; the largest region's area is returned.
@@ -280,6 +352,8 @@ const char* meta(const AVFrame* f, const char* key) {
 constexpr int kMb = 16;
 constexpr double kEdgeMin = 10, kEdgeRatio = 3, kEdgeRatioErr = 2, kErrWindowS = 2;
 
+// 16x16 블록 하나의 경계 통계. x0,y0는 블록 좌상단(블록 바깥 1픽셀 이웃을 읽으므로 가장자리 블록은 제외).
+// 반환: 4변 바깥 경계 jump의 평균. *inner: 블록 안쪽 한 겹 안의 jump 평균, *sides: 변 단독으로 kEdgeMin 이상인 변 수.
 // Mean edge jump over the 4 block sides; *sides = how many sides alone reach kEdgeMin (text/graphics strokes
 // usually line up with only one or two sides of a block, a replaced block with all four).
 double block_edges(const Pix& px, int x0, int y0, double* inner, int* sides) {
@@ -297,6 +371,11 @@ double block_edges(const Pix& px, int x0, int y0, double* inner, int* sides) {
     return (s[0] + s[1] + s[2] + s[3]) / (4.0 * kMb);
 }
 
+// 한 프레임의 블록 경계를 계산하고, 조건을 만족하는 블록을 "깨진 블록"으로 표시한 뒤 4방향으로 이어진
+// 블록 묶음 중 가장 큰 것의 면적을 프레임 대비 %로 반환한다.
+// 깨진 블록 조건: 3변 이상이 강한 경계 && 평균 경계 >= kEdgeMin && 경계 >= 비율*(안쪽+2) &&
+// 직전 프레임 경계의 2배보다 큼(갑작스러움). skip(컷 프레임)이거나 직전 프레임 정보가 없으면 판정하지 않는다.
+// 현재 프레임의 경계 값은 다음 프레임 비교를 위해 p.mb_edge에 저장.
 double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
     int bw = w / kMb, bh = h / kMb, n = bw * bh;
     std::vector<float> edge(n, 0);
@@ -329,6 +408,9 @@ double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
     return 100.0 * best * kMb * kMb / (double(w) * h);
 }
 
+// 비디오 프레임 한 장의 픽셀 검사: 썸네일/컷 기록, 컬러바, 매크로블로킹, 액티브 픽처.
+// 컬러바/매크로블로킹은 상태가 바뀌는 시점에 구간을 열고(open) 닫는다(close). 지원하지 않는 픽셀 포맷은 건너뜀.
+// t는 필터 출력 time_base 기준 PTS를 초로 환산하고 start를 뺀 값.
 // Video frame pixels: thumbnails/cuts, colour bars, active picture, macroblocking.
 void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(AVPixelFormat(f->format));
@@ -359,6 +441,9 @@ void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     d.width = w, d.height = h;
 }
 
+// 오디오 클리핑(6001) 검사: 필터를 거치기 전의 원본 PCM에서 |sample| >= thr(선형, clip_dbfs를 환산)이
+// min_n개 이상(clip_samples) 연속된 구간을 찾는다. t0는 프레임 첫 샘플 시각(초). 샘플 포맷은 -1.0..1.0으로 정규화.
+// 채널은 스트림 안의 번호 + ch_offset으로 보고. 지원하지 않는 샘플 포맷이면 즉시 반환.
 // 6001 on decoded PCM, before any filter touches the samples.
 void inspect_audio(Pipe& p, const AVFrame* f, double t0, double thr, int min_n, Detections& d) {
     auto fmt = AVSampleFormat(f->format);
@@ -394,6 +479,8 @@ void inspect_audio(Pipe& p, const AVFrame* f, double t0, double thr, int min_n, 
     }
 }
 
+// 필터 출력 프레임 한 장의 metadata를 읽어 구간(start/end)으로 변환: black, freeze, silence.
+// (비디오이면 먼저 inspect_video로 픽셀 검사.) 시작 시각은 p.*_open에 저장하고, 끝이 오면 d에 기록한다.
 void collect(Pipe& p, const AVFrame* f, double start, Detections& d) {
     if (p.video()) inspect_video(p, f, start, d);
 
@@ -433,6 +520,8 @@ void collect(Pipe& p, const AVFrame* f, double start, Detections& d) {
     }
 }
 
+// 싱크에서 나오는 프레임을 모두 꺼낸다. 메인 싱크는 collect로 구간 검출, "loud" 싱크(오디오)는 ebur128의
+// 통합 라우드니스/LRA/true peak 값을 갱신(마지막 값이 최종).
 void drain(Pipe& p, AVFrame* out, double start, Detections& d) {
     while (av_buffersink_get_frame(p.sink, out) >= 0) {
         collect(p, out, start, d);
@@ -446,6 +535,9 @@ void drain(Pipe& p, AVFrame* out, double start, Detections& d) {
     }
 }
 
+// 디코딩된 프레임을 그래프에 넣고 결과를 drain한다. frame == nullptr이면 EOF(flush).
+// 타임스탬프가 없는 프레임은 버린다. 해상도/포맷/채널 레이아웃이 바뀌면 그래프를 flush하고 다시 만든다
+// (열린 구간 상태는 Pipe에 있으므로 유지됨).
 // Push decoded frames (or flush with frame == nullptr) through the graph.
 void filter(Pipe& p, AVFrame* frame, AVFrame* out, double start, Detections& d) {
     if (frame) {
@@ -464,6 +556,7 @@ void filter(Pipe& p, AVFrame* frame, AVFrame* out, double start, Detections& d) 
     drain(p, out, start, d);
 }
 
+// 디코더의 frame->decode_error_flags를 사람이 읽을 수 있는 문자열로 (플래그가 없으면 " corrupt").
 std::string error_flags(int f) {
     std::string s;
     if (f & FF_DECODE_ERROR_INVALID_BITSTREAM) s += " invalid_bitstream";
@@ -475,6 +568,9 @@ std::string error_flags(int f) {
 
 void receive(Pipe& p, AVFrame* frame, AVFrame* out, double start, const Template& tp, Detections& d);
 
+// 패킷 하나(또는 pkt == nullptr이면 flush)를 디코더에 보내고 나오는 프레임을 receive로 처리한다.
+// 패킷 시각/위치는 오류 위치 추정용으로 기록. 전송 오류는 기록하고 패킷을 건너뛰며,
+// EAGAIN이면 프레임을 받아낸 뒤 한 번 더 보낸다.
 void decode(Pipe& p, const AVPacket* pkt, AVFrame* frame, AVFrame* out, double start, const Template& tp,
             Detections& d) {
     double tb = av_q2d(p.st->time_base);
@@ -495,6 +591,8 @@ void decode(Pipe& p, const AVPacket* pkt, AVFrame* frame, AVFrame* out, double s
     }
 }
 
+// 디코더에서 프레임을 모두 받아 처리: 프레임 끝 시각 갱신, 비디오는 오류 플래그/CORRUPT 확인(103),
+// 오디오는 클리핑 검사 후, 공통으로 필터 그래프에 넣는다.
 void receive(Pipe& p, AVFrame* frame, AVFrame* out, double start, const Template& tp, Detections& d) {
     double tb = av_q2d(p.st->time_base);
     while (avcodec_receive_frame(p.dec, frame) >= 0) {
@@ -517,10 +615,13 @@ void receive(Pipe& p, AVFrame* frame, AVFrame* out, double start, const Template
     }
 }
 
+// 필드 순서를 요약 표시용 문자열로 변환 (progressive / unknown / interlaced).
 const char* field_order(AVFieldOrder f) {
     return f == AV_FIELD_PROGRESSIVE ? "progressive" : f == AV_FIELD_UNKNOWN ? "unknown" : "interlaced";
 }
 
+// 101 스트림 요약: 컨테이너 포맷, 전체 비트레이트, 스트림별 코덱/프로파일/해상도/fps/픽셀포맷/색공간/필드,
+// 오디오는 샘플레이트/채널 레이아웃. 디코딩 없이 헤더 정보만 사용.
 // 101: container and stream description (no decoding needed).
 void describe(const AVFormatContext* fc, Detections& d) {
     auto& r = d.summary;
@@ -553,6 +654,11 @@ void describe(const AVFormatContext* fc, Detections& d) {
 
 }  // namespace
 
+// 파일 전체를 한 번 읽으며 Detections를 채워 반환한다.
+// 1) 파일 열기/스트림 정보 조사 -> 2) 기준 시각(start)과 duration 계산 -> 3) 스트림별 Pipe 구성
+// 4) 패킷 읽기/디코딩/필터링 루프 (키프레임 간격 GOP 측정 포함) -> 5) flush 후 열린 구간 마감,
+// 평균 Y/C 레벨, 라우드니스 등 101 요약 행 추가.
+// 모든 시각은 초, 파일을 열 수 없으면 예외.
 Detections analyze(const std::string& path, const Template& t) {
     AVFormatContext* raw = nullptr;
     if (int e = avformat_open_input(&raw, path.c_str(), nullptr, nullptr); e < 0)
@@ -565,6 +671,8 @@ Detections analyze(const std::string& path, const Template& t) {
 
     Detections d;
     describe(fmtc.get(), d);
+    // 시간 기준(start): 첫 비디오 PTS. 이렇게 하면 비디오 프레임 번호가 정확해진다. 없으면 컨테이너 시작 시각.
+    // d.duration은 시작 시각 차이를 보정한 길이(초). 오디오가 비디오보다 먼저 시작하면 시각이 음수가 될 수 있다.
     // Time origin: first video PTS (so frame numbers are exact), else container start.
     double file_start = fmtc->start_time == AV_NOPTS_VALUE ? 0 : double(fmtc->start_time) / AV_TIME_BASE;
     double start = file_start;
@@ -573,28 +681,39 @@ Detections analyze(const std::string& path, const Template& t) {
         start = fmtc->streams[vi]->start_time * av_q2d(fmtc->streams[vi]->time_base);
     if (fmtc->duration != AV_NOPTS_VALUE) d.duration = file_start + double(fmtc->duration) / AV_TIME_BASE - start;
 
+    // 로그 콜백 가드(디코더보다 오래 살아야 함)와 스트림 인덱스 -> Pipe 맵.
     LogGuard log_guard;  // before the pipes: outlives their decoders
     std::map<int, std::unique_ptr<Pipe>> pipes;  // stream index -> pipe
     if (vi >= 0) {
         auto p = std::make_unique<Pipe>();
         p->st = fmtc->streams[vi];
+        // 비디오 필터 그래프:
+        //  blackdetect d=0 (최소 길이 제한 없음: 길이 판정은 judge에서), pic_th=0.95 (픽셀의 95% 이상이 검정이면 검정 프레임),
+        //                pix_th=0 (루마가 최저치인 픽셀만 검정으로 인정)
+        //  freezedetect n=-60dB (프레임 간 차이가 -60dB 이하면 같은 화면), d=0 (최소 길이 제한 없음)
+        //  scdet: 장면 전환 시각을 lavfi.scd.time 으로 표시 (컷/Short Scene 판정에 사용)
         p->filters = "blackdetect=d=0:pic_th=0.95:pix_th=0,freezedetect=n=-60dB:d=0,scdet";
         p->mb_area = t.mb_area_pct;
         p->open_decoder();
         d.fps = av_q2d(av_guess_frame_rate(fmtc.get(), p->st, nullptr));
         pipes[vi] = std::move(p);
     }
+    // 오디오 스트림마다 Pipe를 만든다. 채널 번호는 스트림에 걸쳐 이어서 매긴다(ch_offset = 이전까지의 채널 수).
     // Every audio stream (MXF often has one mono track per channel); channels are numbered across streams.
     // ponytail: offsets come from the header layout; a stream that later grows channels overlaps the next one.
     for (unsigned ai = 0; ai < fmtc->nb_streams; ++ai) {
         if (fmtc->streams[ai]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
         auto p = std::make_unique<Pipe>();
         p->st = fmtc->streams[ai];
+        // 오디오 필터 그래프: asplit으로 두 가지로 나눈다.
+        //  [a] silencedetect n=<silence_db>dB (임계 레벨, dB), d=0 (최소 길이 제한 없음), m=1 (채널별 metadata) -> out
+        //  [b] ebur128 peak=true (true peak 측정), metadata=1 (프레임 metadata로 출력) -> loud
         // ebur128 needs a resampler in front (delay, rechunked frames): own branch, so silence times stay exact.
         // Clipping reads raw PCM before the graph.
         p->filters = "[in]asplit[a][b];[a]silencedetect=n=" + std::to_string(t.silence_db) +
                      "dB:d=0:m=1[out];[b]ebur128=peak=true:metadata=1[loud]";
         // "with silence" options need the short silences too.
+        // silence_min(초): 이보다 짧은 무음은 collect에서 즉시 버림. "with silence" 옵션 때는 짧은 무음도 필요해 0.
         p->silence_min = t.black_with_silence || t.freeze_with_silence ? 0 : t.silence_s;
         p->ch_offset = d.audio_channels;
         p->open_decoder();
@@ -602,10 +721,14 @@ Detections analyze(const std::string& path, const Template& t) {
         pipes[ai] = std::move(p);
     }
 
+    // 패킷/프레임 버퍼 (RAII 해제).
     std::unique_ptr<AVPacket, void (*)(AVPacket*)> pkt(av_packet_alloc(), [](AVPacket* x) { av_packet_free(&x); });
     std::unique_ptr<AVFrame, void (*)(AVFrame*)> frame(av_frame_alloc(), [](AVFrame* x) { av_frame_free(&x); });
     std::unique_ptr<AVFrame, void (*)(AVFrame*)> out(av_frame_alloc(), [](AVFrame* x) { av_frame_free(&x); });
 
+    // 메인 루프: 파일 끝까지 패킷을 읽어 해당 스트림 Pipe로 디코딩.
+    // gop_*: 비디오 키프레임 사이 패킷 수의 최솟값/최댓값/현재 카운트 (101 gop 행).
+    // 읽기 오류는 1000번 연속일 때만 포기.
     int gop_min = 0, gop_max = 0, gop_n = -1;  // packets between video keyframes; -1: no keyframe yet
     for (int errors = 0;;) {
         int e = av_read_frame(fmtc.get(), pkt.get());
@@ -627,6 +750,8 @@ Detections analyze(const std::string& path, const Template& t) {
             decode(*it->second, pkt.get(), frame.get(), out.get(), start, t, d);
         av_packet_unref(pkt.get());
     }
+    // flush 후 마무리: 디코더/필터 잔여 프레임 처리, 열려 있는 구간은 end=kOpen으로 확정, 클리핑 진행 중이면 기록.
+    // duration은 디코딩된 마지막 프레임 끝 시각과 비교해 더 큰 값을 사용.
     for (auto& [i, p] : pipes) {
         decode(*p, nullptr, frame.get(), out.get(), start, t, d);
         drain_logs(*p, d);
@@ -642,13 +767,18 @@ Detections analyze(const std::string& path, const Template& t) {
                 d.clips.push_back({p->runs[c].start, kOpen, int(c) + p->ch_offset, p->runs[c].same, p->runs[c].over});
 
         if (p->video() && p->frames) {
+            // 평균은 샘플링한 1024개/프레임 기준(thumb 참조). Y: 16..235 -> 0..700 mV, Cb/Cr: 128 중심 +-350 mV.
+            // (평균 - 오프셋) / 범위(219 또는 224) * 700 mV.
             // BT.601/709 video levels: Y 16..235 -> 0..700 mV, C 16..240 centred at 128 -> +-350 mV
             long n = p->frames * 1024;
             d.summary.push_back({"luma_avg", fmt("%.1f mV", (p->ysum / n - 16) / 219 * 700)});
             d.summary.push_back({"chroma_avg", fmt("Cb %.1f mV", (p->usum / n - 128) / 224 * 700) +
                                                    fmt(", Cr %.1f mV", (p->vsum / n - 128) / 224 * 700)});
+            // gop: 키프레임 사이 패킷 수 "최소..최대"
             if (gop_max) d.summary.push_back({"gop", std::to_string(gop_min) + ".." + std::to_string(gop_max)});
         }
+        // 오디오 라우드니스 요약: 통합 라우드니스(LUFS), LRA(LU), true peak(선형 -> dBTP = 20*log10).
+        // true peak가 0 이하면 -inf로 표기.
         if (!p->video() && !p->loud_i.empty()) {
             double tp = std::strtod(p->true_peak.c_str(), nullptr);
             d.summary.push_back({"loudness " + std::to_string(i),
