@@ -149,7 +149,63 @@ vqa --version
 | clip_dbfs / clip_samples | 6001 | 이 레벨 이상이 이 샘플 수 이상 연속되면 클리핑 |
 | black_with_silence / freeze_with_silence | 4002.001 / .003 | 무음이 동반된 구간만 오류로 봄 |
 
-### 4.3 리포트
+### 4.3 템플릿 값 설정 가이드
+
+#### 내장 템플릿 기본값
+
+| 키 | AMUZ_ORIGIN | AMUZ_TRANSCODED | 단위 |
+|---|---|---|---|
+| black_s | 4.0 | 0.2 | 초 |
+| freeze_s | 6.0 | 2.0 | 초 |
+| silence_s | 6.0 | 1.0 | 초 |
+| silence_db | -70 | -70 | dB |
+| short_scene_frames | 8 | 8 | 프레임 |
+| mb_area_pct | 0.05 | 0.05 | % (0.05 = 화면의 0.05%) |
+| center_tol | 0.01 | 0.01 | 비율 (0.01 = 1%) |
+| clip_dbfs | -0.1 | -0.1 | dBFS |
+| clip_samples | 3 | 3 | 샘플 |
+| black_with_silence / freeze_with_silence | false | false | - |
+
+JSON 파일은 항상 `AMUZ_ORIGIN` 위에 덮어씀. 트랜스코딩본 기준에서 일부만 바꾸려면 위 표의 TRANSCODED 값을 JSON에 함께 적어야 함.
+
+#### 키별 설정 방법
+
+| 키 | 판정 방식 | 값을 올리면 | 값을 내리면 | 설정 팁 |
+|---|---|---|---|---|
+| black_s / freeze_s / silence_s | 구간 길이가 값을 **초과**해야 오류(같으면 OK) | 짧은 구간 무시, 검출 감소 | 짧은 구간도 오류, 검출 증가 | 원본 소재는 연출상 블랙·무음이 있어 길게, 트랜스코딩본은 원본에 없던 구간을 잡도록 짧게 둠 |
+| silence_db | 모든 샘플이 이 레벨 이하일 때 무음(ffmpeg silencedetect `n`) | 작은 잡음도 무음으로 봄, 검출 증가 | 완전 무음에 가까워야 무음, 검출 감소 | -70 dB는 디지털 무음에 가까움. 배경 잡음이 있는 무음을 잡으려면 -60 ~ -50 |
+| short_scene_frames | 컷 간격이 이 프레임 수 **이하**면 오류. 짧은 장면 앞뒤 화면이 같으면(플래시) 제외 | 더 긴 장면까지 오류, 검출 증가 | 아주 짧은 장면만 오류 | 29.97 fps에서 8프레임 ≈ 0.27 s |
+| mb_area_pct | 한 프레임의 깨진 블록 연결 영역 중 최대 영역이 화면의 이 % 이상이면 오류 | 큰 손상만 오류 | 작은 손상도 오류, 오검출 위험 증가 | 16×16 블록(256 px) 기준. 1080p에서 0.05% ≈ 1037 px ≈ 블록 5개, SD(720×576)에서 0.05% ≈ 207 px → 블록 1개로도 오류 |
+| center_tol | 활성 영역 좌우 여백 차가 `폭 × 값`, 상하 여백 차가 `높이 × 값` 이하면 정상 | 치우침 허용 범위 확대 | 몇 픽셀 차이도 오류 | 1920 폭에서 0.01 ≈ 19 px |
+| clip_dbfs | 샘플 절댓값이 `10^(값/20)`(선형) 이상이면 고레벨 | 0에 가까울수록 진짜 풀스케일만 | 더 낮은 레벨도 고레벨로 봄 | -0.1 dBFS ≈ 풀스케일의 98.9% |
+| clip_samples | 고레벨 샘플이 채널별로 이 개수 이상 연속되면 클리핑 | 긴 클리핑만 오류 | 순간 피크도 오류 | 48 kHz에서 3샘플 ≈ 0.06 ms. 같은 값이 이 개수 이상 이어지면 "클리핑 의심"으로 표기 |
+| black_with_silence / freeze_with_silence | true면 블랙/프리즈 구간 중 전 채널이 동시에 무음인 부분만 오류 | - | - | 켜면 무음 검출의 최소 길이 제한이 풀려 짧은 무음도 겹침 판정에 사용됨. 오디오가 없는 파일에서는 무시됨 |
+
+#### 템플릿에 없는 고정값
+
+아래 값은 코드에 고정되어 있어 바꾸려면 소스를 수정하고 다시 빌드해야 함. 위치는 [docs/verification.md](docs/verification.md) 3.2절 참고.
+
+| 항목 | 값 | 위치 |
+|---|---|---|
+| 4002.001 블랙 판정 | blackdetect `pic_th=0.95`, `pix_th=0` | `src/analyze.cpp` |
+| 4002.003 프리즈 판정 | freezedetect `n=-60dB` | `src/analyze.cpp` |
+| 4001 블록 판정 | `kEdgeMin` 10, `kEdgeRatio` 3, `kEdgeRatioErr` 2, `kErrWindowS` 2 s, 4변 중 3변 | `src/analyze.cpp` |
+| 4024 PVQ 판정 | 3.0점 미만 샘플 5% 초과(전체 또는 10 s 구간) | `src/pvq.cpp`, `src/pvq.h` |
+
+#### 값 조정 절차
+
+1. 기준이 될 내장 템플릿의 값을 JSON으로 옮겨 적음(위 예시 참고). `name`은 리포트의 `template`에 그대로 표시됨.
+2. 바꿀 키만 수정함. 모르는 키나 중첩 객체가 있으면 실행 시 오류로 종료함.
+3. 같은 파일을 기존 템플릿과 새 템플릿으로 각각 실행해 결과를 비교함.
+
+   ```bash
+   ./dev.sh build/vqa real/sample.ts --out real/base.json
+   ./dev.sh build/vqa real/sample.ts --template real/my.json --out real/my.json.out
+   ```
+
+4. 오검출·미검출이 줄었는지 항목 ID별 `instances`로 확인함. 시간 기준 값(`*_s`)은 리포트의 `start_s`/`end_s` 차이를 보고 정하면 됨.
+
+### 4.4 리포트
 
 - JSON: 최상위에 `file`, `template`, `items`, `sections`가 있음.
   - `items`: 항목마다 `id`, `name`, `status`(`OK` / `ERROR` / `NA`), `instances`를 담음.
