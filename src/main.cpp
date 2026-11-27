@@ -1,4 +1,6 @@
+#include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -33,7 +35,16 @@ static bool write(const std::string& path, const std::string& text) {
     return false;
 }
 
+static std::string now() {
+    std::time_t t = std::time(nullptr);
+    char b[32];
+    std::strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
+    return b;
+}
+
 int main(int argc, char** argv) {
+    const std::string started = now();
+    const auto t0 = std::chrono::steady_clock::now();
     std::string input, tmpl_name = "AMUZ_ORIGIN", out_path, html_path, model_dir;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -112,7 +123,10 @@ int main(int argc, char** argv) {
     if (ts.packet_size) sections.push_back(ts.info);
     if (!pq.samples.empty()) sections.push_back(pvq_section(pq));
 
-    if (!html_path.empty() && !write(html_path, to_html(input, *t, d, items, sections))) return 2;
+    if (!html_path.empty()) {
+        JobInfo job{started, now(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), &pq};
+        if (!write(html_path, to_html(input, *t, d, items, sections, job))) return 2;
+    }
     std::string json = to_json(input, *t, d, items, sections);
     if (out_path.empty()) {
         std::cout << json;

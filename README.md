@@ -284,7 +284,17 @@ JSON 파일은 항상 `AMUZ_ORIGIN` 위에 덮어씀. 트랜스코딩본 기준�
 
 #### HTML
 
-외부 파일·스크립트 없는 단일 페이지임. 파일명·템플릿·길이·fps → 섹션 표 → 항목 요약 표(ID, 이름, 상태, 건수. 100건 초과면 `100+`) → 검출이 있는 항목별 상세 표(시작·끝 초와 프레임, 프레임 수, 채널, 바이트 위치, 설명) 순서로 출력함. 상태는 OK 초록, ERROR 빨강, N/A 회색으로 표시함.
+외부 파일·스크립트 없는 단일 페이지이며 Job Report 형식을 따름. 출력 순서는 다음과 같음.
+
+1. Status(오류 없으면 `Completed` 초록, 있으면 `Completed, with Errors` 빨강)와 Input Parameters(시작·종료 시각, 소요 시간, 파일명·크기, 컨테이너, 템플릿, 길이·fps)
+2. Test Summary: 항목별 ID·이름·클립 대비 비율·상태. 300.x는 `300 Container Syntax Tests` 한 줄로 묶음
+3. 섹션 박스(102-D, 101, 300)
+4. Measurement Results: `--pvq` 지정 시 PVQ 점수 꺾은선(기준선 3점)과 분포 히스토그램(SVG)
+5. Analysis Summary: 오류 항목별 건수와 범위(영상은 프레임, 오디오는 초 단위)
+6. Analysis Details: 항목별 규칙 설명(템플릿 기준값 포함)과 검출 표(시작 시각·프레임·TCR, 지속 프레임, 종료 시각, 채널, 설명)
+7. Template Information: 적용 템플릿 값
+
+상태는 OK 초록, ERROR 빨강, N/A 회색으로 표시함. 썸네일은 출력하지 않음. 예시는 `notes/black5.html`(`--pvq` 포함), `notes/silence7.html`에 있음.
 
 ## 5. 라이선스 메모
 
