@@ -45,20 +45,20 @@ static int usage() {
     std::fprintf(stderr,
                  "usage: vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] "
                   "[--html report.html] [--pdf report.pdf] [--pvq <model_dir>]\n");
-    return 2;  // exit codes: 0 report written, 2 usage/IO error, 3 unsupported format
+    return 2;  // 종료 코드: 0 리포트 작성됨, 2 사용법/IO 오류, 3 지원하지 않는 포맷
 }
 
 // 텍스트를 바이너리 모드로 파일에 쓴다(줄바꿈 변환 없음). 실패하면 stderr에 메시지를 내고 false.
 static bool write(const std::string& path, const std::string& text) {
     std::ofstream f(path, std::ios::binary);
     f << text;
-    f.close();  // buffered data hits the disk here (ENOSPC shows up now, not at the << above)
+    f.close();  // 버퍼된 데이터가 여기서 디스크에 기록됨 (ENOSPC는 위 << 가 아니라 여기서 드러난다)
     if (f) return true;
     std::fprintf(stderr, "vqa: cannot write %s\n", path.c_str());
     return false;
 }
 
-// ponytail: PDF = the HTML report rendered by an external WeasyPrint; no in-process PDF writer.
+// ponytail: PDF = 외부 WeasyPrint로 렌더링한 HTML 리포트; 프로세스 내 PDF writer 없음.
 // 동작: HTML을 "<path>.tmp.html"에 쓰고 -> `weasyprint -q tmp path` 실행(PATH에서 탐색) -> 임시 파일 삭제.
 // weasyprint가 없거나 실패(종료 코드 != 0)하면 false.
 static bool write_pdf(const std::string& path, const std::string& html) {
@@ -129,9 +129,9 @@ int main(int argc, char** argv) {
         }
         // TS 계열(ts, m2ts)만 패킷 수준 점검
         if (pr.format == "ts" || pr.format == "m2ts") ts = ts_check(input);
-        // 102 stop: the file cannot be analysed; every quality item is N/A
+        // 102 stop: 파일을 분석할 수 없음; 모든 품질 항목은 N/A
         if (!pr.stop()) d = analyze(input, *t);
-        // ponytail: 4024 costs ~1 s CPU per sampled frame, so it runs only on request
+        // ponytail: 4024는 샘플 프레임당 CPU ~1초가 들어서 요청 시에만 실행
         if (!pr.stop() && !model_dir.empty()) pq = pvq_scores(input, model_dir);
     // probe/analyze/pvq 중 예외(파일 열기 실패 등)는 종료 코드 2
     } catch (const std::exception& e) {
@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
     double end = d.duration;
     bool audio = d.audio_channels > 0;
     auto silent = all_silent(d.silence, d.audio_channels, end);
-    // "with silence": only the part silent on every channel counts (no audio: option ignored)
+    // "with silence": 모든 채널에서 동시에 무음인 부분만 센다 (오디오 없음: 옵션 무시)
     // 템플릿 옵션이 켜져 있고 오디오가 있을 때만 Black/Freeze를 무음 구간과 교집합. 아니면 원본 그대로.
     auto black = t->black_with_silence && audio ? intersect(d.black, silent, end) : d.black;
     auto freeze = t->freeze_with_silence && audio ? intersect(d.freeze, silent, end) : d.freeze;

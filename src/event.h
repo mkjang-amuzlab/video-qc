@@ -10,8 +10,8 @@
 #include <utility>
 #include <vector>
 
-// Raw detector output. end == kOpen: still open at EOF. channel -1: video.
-// (Times can be negative: audio may start before the first video frame.)
+// 검출기 raw 출력. end == kOpen: EOF까지 열려 있음. channel -1: 비디오.
+// (시각은 음수일 수 있음: 오디오가 첫 비디오 프레임보다 먼저 시작할 수 있다.)
 // kOpen: "끝이 아직 닫히지 않은 구간" 표식(+무한대). 구간이 파일 끝(EOF)까지 이어진 경우 end에 들어간다.
 // 소비하는 쪽(judge/intersect 등)이 file_end(보통 Detections::duration)로 치환해서 쓴다.
 constexpr double kOpen = std::numeric_limits<double>::infinity();
@@ -20,7 +20,7 @@ constexpr double kOpen = std::numeric_limits<double>::infinity();
 // black/freeze/silence/colorbar/macroblock 검출 결과에 공통으로 쓰인다.
 struct Interval { double start; double end; int channel = -1; };
 
-// Scene cut at t, with 8x8 luma thumbnails of the frame before the cut and of the cut frame.
+// t 시점의 장면 컷, 컷 직전 프레임과 컷 프레임의 8x8 루마 썸네일 포함.
 // t는 컷 시각(초). before = 컷 직전 프레임, at = 컷 프레임의 8x8 휘도 썸네일(각 64바이트).
 // short_scenes()가 "짧은 샷 뒤에 원래 화면으로 돌아오는 플래시"를 걸러낼 때 비교에 쓴다.
 struct Cut { double t; std::array<uint8_t, 64> before, at; };
@@ -49,6 +49,6 @@ struct Detections {
     int audio_channels = 0;
     int width = 0, height = 0;
     // 활성 화면 영역(픽셀 좌표, 포함 범위)의 파일 전체 합집합. -1은 미검출. 4023 판정에 사용.
-    int crop_x1 = -1, crop_x2 = -1, crop_y1 = -1, crop_y2 = -1;  // union of active picture over the file
-    std::vector<std::pair<std::string, std::string>> summary;     // 101 rows
+    int crop_x1 = -1, crop_x2 = -1, crop_y1 = -1, crop_y2 = -1;  // 파일 전체에 걸친 활성 화면의 합집합
+    std::vector<std::pair<std::string, std::string>> summary;     // 101 행
 };

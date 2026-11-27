@@ -31,7 +31,7 @@ const char* kName[N_CHECKS] = {"TS_sync_loss",       "Sync_byte_error", "PAT_err
 
 // PCR은 27 MHz 시계: PCR = base(33bit, 90 kHz) * 300 + extension(9bit). 따라서 한 바퀴는 2^33*300 tick(약 26.5시간).
 // PTS/DTS는 33bit 90 kHz 값이라 kPtsMask로 2^33 modulo 연산을 한다. kTick = 초당 27e6 tick.
-constexpr long long kWrap = (1LL << 33) * 300;  // PCR wraps at 2^33 * 300 ticks of 27 MHz
+constexpr long long kWrap = (1LL << 33) * 300;  // PCR은 27 MHz tick 기준 2^33 * 300에서 wrap
 constexpr uint64_t kPtsMask = (1ULL << 33) - 1;
 constexpr double kTick = 27e6;
 
@@ -39,7 +39,7 @@ constexpr double kTick = 27e6;
 enum Kind { NONE, PMT_PID, ES };
 
 // Pt: PCR 한 점. pos=그 PCR이 있던 패킷의 파일 byte offset, t=첫 PCR 이후 누적 tick(wrap/불연속 보정 완료).
-struct Pt { long long pos, t; };  // byte offset, unwrapped PCR ticks since the PID's first PCR
+struct Pt { long long pos, t; };  // 바이트 오프셋, PID의 첫 PCR 이후 unwrap된 PCR tick
 
 // Pid: PID(13bit, 0..8191)별 상태.
 //  cc = 직전 continuity_counter(-1이면 아직 없음), dup = 직전에 중복 패킷(같은 CC)을 이미 한 번 허용했는지,
@@ -62,7 +62,7 @@ struct Pid {
     // PCR
     bool pcr_have = false;
     long long pcr_raw = 0, pcr_pos = 0, pcr_t = 0;
-    double pcr_rate = 0;  // ticks per byte
+    double pcr_rate = 0;  // 바이트당 tick
     std::vector<Pt> pcrs;
     // PES
     bool ts_have = false;
@@ -91,7 +91,7 @@ uint64_t ts33(const uint8_t* p) {
            (uint64_t(p[3]) << 7) | (p[4] >> 1);
 }
 // ahead: 33bit 타임스탬프 wrap을 고려해 a가 b보다 같거나 뒤인지 판정(차이를 2^33 modulo로 구해 2^32 미만이면 "앞").
-bool ahead(uint64_t a, uint64_t b) { return ((a - b) & kPtsMask) < (1ULL << 32); }  // a >= b modulo 2^33
+bool ahead(uint64_t a, uint64_t b) { return ((a - b) & kPtsMask) < (1ULL << 32); }  // a >= b (modulo 2^33)
 
 // fmt: snprintf 래퍼. 형식 문자열에는 %lld 계열 인자 최대 3개까지 쓸 수 있고(160자로 잘림) std::string을 반환.
 std::string fmt(const char* f, long long a = 0, long long b = 0, long long c = 0) {
@@ -108,19 +108,19 @@ struct Scanner {
     std::vector<Pid> pids = std::vector<Pid>(8192);
     std::vector<Ev> ev[N_CHECKS];
     std::vector<int> pmt_list, es_list;
-    int tb = -1;  // time-base PCR PID
+    int tb = -1;  // 시간 기준 PCR PID
     long long nulls = 0, packets = 0;
     bool pat = false;
 
     // add: 항목 c에 이벤트 기록. 101개째부터는 버린다(최종 항목이 최대 100개 인스턴스).
     void add(int c, long long a, long long b, std::string note) {
-        if (ev[c].size() <= 100) ev[c].push_back({a, b, std::move(note)});  // make_item caps at 100
+        if (ev[c].size() <= 100) ev[c].push_back({a, b, std::move(note)});  // make_item이 100개로 제한
     }
 
     // at: 파일 byte 위치 pos를 "첫 PCR 이후 초"로 환산. 시간 기준 PCR 점들 중 pos를 둘러싼 두 점
     // (a,b) 사이를 선형 보간. 첫 PCR 이전이거나 PCR이 없으면 0. 마지막 PCR 이후는 직전 두 점으로 외삽하며,
     // PCR이 1개뿐이면 그 점의 시간을 그대로 쓴다.
-    // Seconds at byte offset pos, from the time-base PCR points seen so far.
+    // 지금까지 본 시간 기준 PCR 지점으로 구한, 바이트 오프셋 pos의 초 단위 시각.
     double at(long long pos) const {
         if (tb < 0) return 0;
         const auto& v = pids[tb].pcrs;
@@ -153,9 +153,9 @@ struct Scanner {
         if (s.pcr_have) {
             long long d = ((raw - s.pcr_raw) % kWrap + kWrap) % kWrap;
             long long bytes = pos - s.pcr_pos;
-            // TR 101 290 2.3: consecutive PCRs must differ by 0..100 ms unless discontinuity_indicator is set.
-            // Over 1 s (or backwards, which wraps to huge) is a discontinuity; the time base then continues
-            // at the last byte rate instead of following the jump.
+            // TR 101 290 2.3: discontinuity_indicator가 설정되지 않은 한 연속 PCR 간격은 0..100 ms여야 한다.
+            // 1 s 초과(또는 역행하여 wrap되면 매우 큰 값)는 discontinuity로 보며, 이때 시간 기준은 점프를 따르지 않고
+            // 마지막 byte rate로 이어간다.
             bool jump = d > kTick;
             if (!disc && d > 0.1 * kTick)
                 add(PCR, s.pcr_pos, pos, jump ? std::string("PCR discontinuity without indicator") : fmt("PCR interval %lld ms", d / 27000));
@@ -218,7 +218,7 @@ struct Scanner {
     // PUSI가 있으면 첫 바이트 pointer_field만큼은 이전 섹션의 끝부분이므로 먼저 붙여 마무리하고(pointer가 페이로드보다
     // 크면 버퍼 폐기), 그 뒤에서 새 섹션들을 파싱한다. 한 패킷에 여러 섹션이 있을 수 있고, 0xFF(stuffing)를 만나면
     // 그 패킷의 나머지는 무시. 섹션이 패킷 끝에서 잘리면 s.sec에 저장해 다음 패킷으로 이어간다.
-    // PSI payload: reassemble sections across packets (pointer_field on PUSI, 0xFF stuffing ends a packet).
+    // PSI payload: 패킷에 걸친 section을 재조립 (PUSI의 pointer_field, 0xFF stuffing은 패킷의 끝).
     void psi(Pid& s, int pid, const uint8_t* p, int n, bool pusi, long long pos) {
         auto sec_len = [](const uint8_t* q) { return 3 + ((q[1] & 0x0F) << 8 | q[2]); };
         if (!pusi) {
@@ -332,7 +332,7 @@ struct Scanner {
             } else if (cc == s.cc) {
                 if (s.dup) add(CC, pos, pos, fmt("PID 0x%04llx CC %lld repeated more than once", pid, cc));
                 s.dup = true;
-                return;  // duplicate packet: payload already processed
+                return;  // 중복 패킷: payload는 이미 처리됨
             } else if (cc != ((s.cc + 1) & 0x0F)) {
                 add(CC, pos, pos, fmt("PID 0x%04llx CC expected %lld got %lld", pid, (s.cc + 1) & 0x0F, cc));
                 s.sec.clear();
@@ -356,7 +356,7 @@ struct Scanner {
     }
 };
 
-}  // namespace
+}  // namespace 끝
 
 // ts_find_sync: (공개 함수, 설명은 ts_check.h 참고) 모든 위치 q에서 0x47을 찾고, 188 또는 192 간격으로
 // 연속 5번 0x47이면(또는 버퍼가 끝나 2번 이상 맞았으면) 동기로 인정. 188을 먼저 시도한다.
@@ -384,7 +384,7 @@ TsResult ts_check(const std::string& path, long long max_bytes) {
     const size_t kChunk = 1 << 20;
     std::vector<uint8_t> buf;
     size_t p = 0;
-    long long base = 0;  // file offset of buf[0]
+    long long base = 0;  // buf[0]의 파일 오프셋
     bool eof = false, limited = false;
     auto fill = [&](size_t need) {
         while (!eof && buf.size() - p < need) {
@@ -434,7 +434,7 @@ TsResult ts_check(const std::string& path, long long max_bytes) {
             }
             long long pos = base + p;
             sc.add(SYNC_BYTE, pos, pos, fmt("byte 0x%02llx", buf[p]));
-            if (avail < S + 188u || buf[p + S] == 0x47) {  // one corrupted sync byte: skip the packet
+            if (avail < S + 188u || buf[p + S] == 0x47) {  // sync byte 하나가 손상됨: 패킷 건너뜀
                 p += S;
                 continue;
             }
@@ -464,7 +464,7 @@ TsResult ts_check(const std::string& path, long long max_bytes) {
     //  - ES마다: 패킷이 0개면 300.1.6 PID_error(선언됐으나 없음). 있다면 마지막 패킷부터 파일 끝까지 5 s 초과 부재면
     //    PID_error (스캔 제한 시에는 끝이 아니므로 생략). 또한 첫 PES가 PMT 선언 위치보다 0.7 s 넘게 늦으면
     //    300.3.3 Stream_start_after_PMT.
-    // End-of-file checks.
+    // 파일 끝 검사.
     for (int pid : sc.pmt_list)
         if (!sc.pids[pid].pmt_ok) {
             r.pmt_missing.push_back(pid);
@@ -486,7 +486,7 @@ TsResult ts_check(const std::string& path, long long max_bytes) {
     // 300.2.4 PCR_accuracy_error는 CBR에서만 의미가 있다(byte 위치와 시간이 비례하므로). 각 PCR을 양옆 PCR로
     // 선형 예측한 값과 비교해 오차가 500 ns(TR 101 290의 PCR 정확도 허용치 +-500 ns)를 넘으면 이벤트.
     bool cbr = sc.nulls > 0;
-    if (cbr && sc.tb >= 0) {  // local linear prediction from the neighbouring PCRs
+    if (cbr && sc.tb >= 0) {  // 인접 PCR로부터 국소 선형 예측
         const auto& v = sc.pids[sc.tb].pcrs;
         for (size_t i = 1; i + 1 < v.size(); ++i) {
             double pred = v[i - 1].t + double(v[i + 1].t - v[i - 1].t) * (v[i].pos - v[i - 1].pos) / (v[i + 1].pos - v[i - 1].pos);

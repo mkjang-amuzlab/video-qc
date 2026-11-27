@@ -15,17 +15,17 @@
 std::string to_json(const std::string& file, const Template& t, const Detections& d,
                     const std::vector<ItemResult>& items, const std::vector<Section>& sections = {});
 
-// Job facts only the caller knows (HTML header) and PVQ samples for the score chart.
+// 호출자만 아는 job 정보(HTML 헤더)와 score 차트용 PVQ samples.
 // 한국어 요약: 호출자만 아는 작업 정보. started/ended 는 로컬 시각 문자열, elapsed_s 는 초 단위 소요 시간,
 // pvq 는 PVQ 차트를 그릴 샘플(없으면 nullptr 이고 Measurement Results 박스는 생략).
 struct JobInfo {
-    std::string started, ended;  // local time "YYYY-MM-DD HH:MM:SS"
+    std::string started, ended;  // 로컬 시각 "YYYY-MM-DD HH:MM:SS"
     double elapsed_s = 0;
     const PvqResult* pvq = nullptr;
 };
 
-// Aurora-style job report as one self-contained HTML page (no scripts, no external files):
-// status, test summary, stream summary, PVQ chart, analysis summary/details, template information.
+// Aurora 스타일 job report를 자급자족형 HTML 한 페이지로 생성 (스크립트·외부 파일 없음):
+// 구성: 상태, 테스트 요약, 스트림 요약, PVQ 차트, 분석 요약/상세, 템플릿 정보.
 // 한국어 요약: 위 구성의 HTML 문자열을 반환한다. job.started 가 비어 있으면 시작/종료/소요 시간 줄은 생략한다.
 std::string to_html(const std::string& file, const Template& t, const Detections& d,
                     const std::vector<ItemResult>& items, const std::vector<Section>& sections = {},

@@ -29,8 +29,8 @@ namespace {
 
 // 판정 상수. kBad: 이 점수 미만이면 "나쁜" 샘플(점수 척도 1~5), kWindow: 구간 판정 윈도우 길이(초).
 // kW/kH: UVQ 1.5 모델의 고정 입력 해상도(픽셀). 입력 영상은 항상 이 크기로 리사이즈된다.
-constexpr double kBad = 3.0, kWindow = 10.0;  // template: score < 3, > 5 %, 10 s window
-constexpr int kW = 1920, kH = 1080;            // UVQ 1.5 input size
+constexpr double kBad = 3.0, kWindow = 10.0;  // 템플릿: score < 3, > 5 %, 10 s 윈도우
+constexpr int kW = 1920, kH = 1080;            // UVQ 1.5 입력 크기
 
 // FFmpeg 오류 코드를 사람이 읽을 수 있는 문자열로 변환.
 std::string av_err(int e) {
@@ -48,7 +48,7 @@ std::string fmt3(double v) {
 
 // 나쁜 샘플 비율이 5%를 "초과"하는지. bad/n > 0.05 를 정수 연산(bad*20 > n)으로 계산해 부동소수 오차가 없다.
 // 정확히 5%이면 false (초과가 아님).
-bool over_5pct(int bad, int n) { return n > 0 && bad * 20 > n; }  // bad/n > 5 %, exact
+bool over_5pct(int bad, int n) { return n > 0 && bad * 20 > n; }  // bad/n > 5 %, 정확한 정수 비교
 
 // 샘플 인덱스 구간 [a, b) 의 점수 평균. 구간이 비어 있으면 0.
 double mean(const std::vector<std::pair<double, double>>& s, size_t a, size_t b) {
@@ -72,7 +72,7 @@ struct Uvq {
         session = Ort::Session(env, path.c_str(), so);
     }
 
-    // rgb24 1920x1080 -> planar CHW float in [-1, 1], exactly as UVQ's video_reader (x * 2/255 - 1).
+    // rgb24 1920x1080 -> planar CHW float [-1, 1]. UVQ의 video_reader와 동일 (x * 2/255 - 1).
     // 한국어: 입력은 rgb24 1920x1080 프레임(f->data[0], 한 행의 바이트 수는 linesize[0]이며 패딩 포함 가능).
     // 각 픽셀 채널 값을 v*2/255-1 로 [-1, 1] 에 정규화하고, 인터리브(RGBRGB...) 순서를 채널 우선 planar
     // (R 전체, G 전체, B 전체) 로 재배열해 in[c*W*H + y*W + x] 에 저장한다. 텐서 shape 은 NCHW = {1, 3, H, W}.
@@ -97,7 +97,7 @@ struct Uvq {
     }
 };
 
-}  // namespace
+}  // namespace 끝
 
 // 한국어: 영상을 fps 로 샘플링해 샘플별 UVQ 점수를 계산한다 (선언부 주석 참고).
 // 샘플 시각은 첫 비디오 프레임의 PTS 를 0 으로 둔 초 단위 시간이다.
@@ -124,7 +124,7 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
     if (vi < 0) return {};
     AVStream* st = fmt->streams[vi];
     // 한국어: 시간 원점(origin)은 스트림 start_time, 없으면 컨테이너 start_time(스트림 time_base로 환산), 둘 다 없으면 0.
-    // Time origin = first video PTS (same as analyze()), so sample times line up with frame numbers.
+    // 시간 원점 = 첫 video PTS (analyze()와 동일). 샘플 시각이 프레임 번호와 맞도록 한다.
     int64_t origin = st->start_time != AV_NOPTS_VALUE ? st->start_time
                      : fmt->start_time != AV_NOPTS_VALUE ? av_rescale_q(fmt->start_time, AV_TIME_BASE_Q, st->time_base)
                                                          : 0;
@@ -143,8 +143,8 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
     //   bwdif: 인터레이스 표시된 프레임만 디인터레이스(send_frame = 프레임당 1장 출력), 프로그레시브는 통과.
     //   fps:   fps 값으로 샘플링 (start_time=0, round=up: UVQ 원본과 동일한 타임스탬프 반올림).
     //   scale: 1920x1080 bicubic 리사이즈.  format=rgb24: 모델 입력용 RGB 8비트 인터리브.
-    // UVQ's utils/video_reader.py (_video_1p5_command) filter string, plus bwdif in front: frames flagged interlaced
-    // (1080i broadcast) are deinterlaced before sampling so field combing is not scored; progressive passes through.
+    // UVQ utils/video_reader.py (_video_1p5_command)의 filter 문자열 앞에 bwdif를 추가: interlaced로 표시된 프레임
+    // (1080i 방송)은 샘플링 전에 deinterlace하여 field combing이 점수에 반영되지 않게 하고, progressive는 그대로 통과한다.
     char chain[192];
     std::snprintf(chain, sizeof chain,
                   "bwdif=mode=send_frame:deint=interlaced,fps=%g:start_time=0:round=up,scale=w=%d:h=%d:flags=bicubic,"
@@ -188,11 +188,11 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
                           f->height, f->format, st->time_base.num, st->time_base.den, sar.num, sar.den);
             std::string key = std::string(a) + ":" + std::to_string(f->colorspace) + ":" +
                               std::to_string(f->color_range) + ":" + std::to_string(f->chroma_location);
-            // ponytail: a mid-stream format change rebuilds the graph without flushing; may lose one sample.
+            // ponytail: 스트림 중간 포맷 변경 시 flush 없이 graph를 재구성하므로 샘플 하나가 유실될 수 있음.
             if (!graph || graph_args != key) {
                 graph_args = key;
                 graph.reset(avfilter_graph_alloc());
-                // Colour properties go in too (as the ffmpeg CLI does) so YUV->RGB uses the stream's matrix/range.
+                // 색 속성도 함께 넣어(ffmpeg CLI와 동일) YUV->RGB 변환이 스트림의 matrix/range를 따르게 한다.
                 src = avfilter_graph_alloc_filter(graph.get(), avfilter_get_by_name("buffer"), "in");
                 AVBufferSrcParameters* par = av_buffersrc_parameters_alloc();
                 par->color_space = f->colorspace;
@@ -224,7 +224,7 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
     // decode: 패킷을 디코더에 넣고 나오는 프레임을 모두 push 한다. pkt == nullptr 이면 디코더 flush.
     // 손상된 패킷(send 실패)은 건너뛴다.
     auto decode = [&](const AVPacket* pkt) {
-        if (avcodec_send_packet(dec.get(), pkt) < 0 && pkt) return;  // corrupt packet: skip
+        if (avcodec_send_packet(dec.get(), pkt) < 0 && pkt) return;  // 손상된 패킷: 건너뜀
         while (avcodec_receive_frame(dec.get(), frame.get()) >= 0) {
             push(frame.get());
             av_frame_unref(frame.get());
@@ -234,7 +234,7 @@ PvqResult pvq_scores(const std::string& video, const std::string& model_dir, dou
     // 메인 읽기 루프: EOF 면 종료, 일시적 읽기 오류는 계속 진행(재동기화)하되 연속 1000회를 넘으면
     // r.error 를 설정하고 중단한다 (이 경우 샘플은 파일 일부만 포함 -> pvq_item 은 N/A 처리).
     AVPacket* pkt = av_packet_alloc();
-    for (int errors = 0;;) {  // same EOF / resync rule as analyze()
+    for (int errors = 0;;) {  // analyze()와 동일한 EOF / resync 규칙
         int e = av_read_frame(fmt.get(), pkt);
         if (e == AVERROR_EOF || (e < 0 && fmt->pb && avio_feof(fmt->pb))) break;
         if (e < 0) {
@@ -273,14 +273,14 @@ ItemResult pvq_item(const PvqResult& r, double duration) {
     // 2단계: 전체로는 통과했지만 국소적으로 나쁜 구간을 찾는다. 각 샘플 시각 a 에서 시작하는 [a, a+10s) 윈도우마다
     // 그 안의 샘플 수 n 과 나쁜 샘플 수 nb 를 세어 5% 초과이면 실패 윈도우로 본다. 파일 끝을 넘는 윈도우는 검사하지 않는다
     // (루프 조건; 1e-9 는 부동소수 오차 허용). 실패 윈도우가 겹치거나 맞닿으면 하나로 병합한다.
-    // 10 s windows starting at each sample; denominator = samples in the window; no partial windows past EOF.
+    // 각 샘플에서 시작하는 10 s 윈도우. 분모 = 윈도우 내 샘플 수. EOF를 넘는 부분 윈도우는 없음.
     std::vector<Instance> inst;
     for (size_t i = 0; i < s.size() && s[i].first + kWindow <= duration + 1e-9; ++i) {
         double a = s[i].first, b = a + kWindow;
         int n = 0, nb = 0;
         for (size_t j = i; j < s.size() && s[j].first < b; ++j) ++n, nb += s[j].second < kBad;
         if (!over_5pct(nb, n)) continue;
-        if (!inst.empty() && a <= inst.back().end) inst.back().end = b;  // merge overlapping/touching windows
+        if (!inst.empty() && a <= inst.back().end) inst.back().end = b;  // 겹치거나 맞닿은 윈도우를 병합
         else inst.push_back({a, b, -1, -1, {}});
     }
     // 병합된 각 구간의 [start, end) 에 속한 샘플(시간순 정렬되어 있으므로 lower_bound 로 범위 탐색)의 평균 점수를 note 로 기록.

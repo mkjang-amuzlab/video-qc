@@ -49,7 +49,7 @@ static bool has(const ProbeResult& r, const char* code) {
 }
 
 int main() {
-    // ---- 300: clean VBR TS has no errors, 2.4 is N/A ----
+    // ---- 300: 정상 VBR TS는 오류 없음, 2.4는 N/A ----
     auto clean = ts_check(S("motion.ts"));
     dump("clean", clean);
     for (const auto& it : clean.items) assert(it.instances.empty());
@@ -58,7 +58,7 @@ int main() {
 
     Bytes ts = load(S("motion.ts"));
     size_t mid = ts.size() / 188 / 2;
-    while (pid(ts, mid) != 0x100) ++mid;  // a video packet (ffmpeg's first ES PID)
+    while (pid(ts, mid) != 0x100) ++mid;  // video 패킷 (ffmpeg의 첫 ES PID)
 
     Bytes drop = ts;
     drop.erase(drop.begin() + mid * 188, drop.begin() + (mid + 1) * 188);
@@ -75,11 +75,11 @@ int main() {
             break;
         }
     Bytes badpat = ts;
-    badpat[pat * 188 + 5 + 8] ^= 0xFF;  // first program_number byte of the PAT section
+    badpat[pat * 188 + 5 + 8] ^= 0xFF;  // PAT 섹션의 첫 program_number 바이트
     auto bp = ts_check(save("badpat.ts", badpat));
     assert(count(bp, "300.2.2") == 1 && item(bp, "300.2.2").instances[0].pos == (long long)pat * 188);
 
-    auto sync = ts_check(S("corrupt.ts"));  // 20 zeroed packets in the middle
+    auto sync = ts_check(S("corrupt.ts"));  // 중간의 0으로 채운 패킷 20개
     assert(count(sync, "300.1.1") == 1 && count(sync, "300.1.2") == 1);
 
     auto pcr = ts_check(S("pcr200.ts"));
@@ -96,7 +96,7 @@ int main() {
     assert(!item(cbr, "300.2.4").na);
     for (const auto& it : cbr.items) assert(it.instances.empty());
     Bytes jit = load(S("cbr.ts"));
-    for (size_t i = jit.size() / 188 / 2;; ++i) {  // move one mid-file PCR by 1 base tick (11 us)
+    for (size_t i = jit.size() / 188 / 2;; ++i) {  // 파일 중간의 PCR 하나를 1 base tick (11 us) 이동
         uint8_t* b = &jit[i * 188];
         if (!((b[3] & 0x20) && b[4] >= 7 && (b[5] & 0x10))) continue;
         uint64_t base = uint64_t(b[6]) << 25 | b[7] << 17 | b[8] << 9 | b[9] << 1 | b[10] >> 7;
@@ -162,7 +162,7 @@ int main() {
     auto p10 = probe(S("corrupt.ts"));
     assert(has(p10, "D10") && !p10.stop());
 
-    // ---- MXF: clean, cut at 60 % (D31), header partition turned into a body partition (D30) ----
+    // ---- MXF: 정상, 60 %에서 절단 (D31), header partition을 body partition으로 변경 (D30) ----
     auto pmx = probe(S("clean.mxf"));
     assert(pmx.format == "mxf" && pmx.findings.empty());
     Bytes mxf = load(S("clean.mxf"));
@@ -173,7 +173,7 @@ int main() {
     auto p30 = probe(save("nohead.mxf", mxf));
     assert(has(p30, "D30") && p30.stop());
 
-    // ---- PS: clean MPEG-2 PS, then one pack header followed by noise (D40) ----
+    // ---- PS: 정상 MPEG-2 PS, 이후 pack header 하나와 뒤따르는 노이즈 (D40) ----
     auto pps = probe(S("clean.mpg"));
     assert(pps.format == "ps" && !has(pps, "D40"));
     Bytes noise(100000);
@@ -182,7 +182,7 @@ int main() {
     noise[0] = 0, noise[1] = 0, noise[2] = 1, noise[3] = 0xBA;
     assert(has(probe(save("onepack.mpg", noise)), "D40"));
 
-    // ---- HLS: absolute segment paths; missing segment, encryption, missing URI ----
+    // ---- HLS: 절대 경로 세그먼트; 세그먼트 누락, 암호화, URI 누락 ----
     auto m3u8 = [&](const char* name, const std::string& body) {
         std::string p = std::string(TMP_DIR) + "/" + name;
         std::ofstream(p) << "#EXTM3U\n#EXT-X-TARGETDURATION:10\n" << body;

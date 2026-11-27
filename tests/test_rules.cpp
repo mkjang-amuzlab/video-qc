@@ -8,30 +8,30 @@
 #include "tmpl.h"
 
 int main() {
-    // strictly greater: exactly 4.0 s is not an error, 4.001 s is
+    // 엄격히 초과: 정확히 4.0 s는 오류 아님, 4.001 s는 오류
     assert(judge({{1.0, 5.0}}, 4.0, 10.0).empty());
     assert(judge({{1.0, 5.001}}, 4.0, 10.0).size() == 1);
-    // open interval closes at file end
+    // 열린 구간은 파일 끝에서 닫힘
     auto r = judge({{3.0, kOpen}}, 6.0, 10.0);
     assert(r.size() == 1 && r[0].end == 10.0);
-    // negative times (audio before first video frame) are not "open"
+    // 음수 시각(첫 video 프레임 이전 오디오)은 "open"이 아님
     auto n = judge({{-0.5, -0.2}}, 0.1, 10.0);
     assert(n.size() == 1 && n[0].end == -0.2);
-    // sorted by start, channel preserved
+    // start 기준 정렬, 채널 유지
     auto s = judge({{5, 12, 1}, {0, 8, 0}}, 6.0, 20.0);
     assert(s.size() == 2 && s[0].channel == 0 && s[1].channel == 1);
-    // cap at 100
+    // 100개로 제한
     std::vector<Instance> many(150, Instance{0, 1, -1, -1, {}});
     auto it = make_item("4002.001", "Black", many);
     assert(it.instances.size() == 100 && it.truncated);
     assert(!make_item("6002", "Silence", {}).truncated);
-    // template values
+    // 템플릿 값
     assert(builtin_template("AMUZ_ORIGIN")->black_s == 4.0);
     assert(builtin_template("AMUZ_ORIGIN")->silence_db == -70.0);
     assert(builtin_template("AMUZ_TRANSCODED")->freeze_s == 2.0);
     assert(!builtin_template("NOPE"));
 
-    // template JSON: overrides AMUZ_ORIGIN, rejects unknown keys / broken JSON
+    // 템플릿 JSON: AMUZ_ORIGIN을 덮어씀, 알 수 없는 키 / 깨진 JSON은 거부
     std::string err;
     std::ofstream("t_ok.json") << "{\"name\": \"CUST\", \"black_s\": 0.5, \"short_scene_frames\": 4,\n"
                                   " \"black_with_silence\": true, \"clip_dbfs\": -0.3}";
@@ -47,17 +47,17 @@ int main() {
     assert(load_template("AMUZ_TRANSCODED", &err)->black_s == 0.2);
     assert(!load_template("NOPE", &err) && !load_template("missing.json", &err));
 
-    // 4022: 8 frames apart -> error, 9 -> ok, flash (back to the same picture) -> skipped
+    // 4022: 8프레임 간격 -> 오류, 9 -> 정상, flash(같은 화면으로 복귀) -> 제외
     Cut c1{1.0, {}, {}}, c2{1.0 + 8 / 30.0, {}, {}}, c3{1.0 + 9 / 30.0, {}, {}};
-    c1.before.fill(30);   // blue before the first cut
-    c2.at.fill(150);      // green at the second cut
+    c1.before.fill(30);   // 첫 번째 컷 이전은 blue
+    c2.at.fill(150);      // 두 번째 컷 시점은 green
     c3.at.fill(150);
     assert(short_scenes({c1, c2}, 30, 8).size() == 1);
     assert(short_scenes({c1, c3}, 30, 8).empty());
-    c2.at.fill(32);  // back to (almost) blue: flash
+    c2.at.fill(32);  // (거의) blue로 복귀: flash
     assert(short_scenes({c1, c2}, 30, 8).empty());
 
-    // 4023: 320 wide, 1 % = 3.2 px
+    // 4023: 폭 320, 1 % = 3.2 px
     Detections dc;
     dc.width = 320, dc.height = 240, dc.duration = 5;
     dc.crop_x1 = 10, dc.crop_x2 = 319 - 30, dc.crop_y1 = 0, dc.crop_y2 = 239;
@@ -65,21 +65,21 @@ int main() {
     assert(nc.size() == 1 && nc[0].end == 5 && nc[0].note.find("right=30") != std::string::npos);
     dc.crop_x2 = 319 - 12;
     assert(not_centered(dc, 0.01).empty());
-    dc.crop_x1 = 319, dc.crop_x2 = 0;  // nothing but black: not judged
+    dc.crop_x1 = 319, dc.crop_x2 = 0;  // 전부 black: 판정 안 함
     assert(not_centered(dc, 0.01).empty());
 
-    // all channels silent at once
+    // 모든 채널이 동시에 무음
     std::vector<Interval> sil = {{2, 9, 0}, {3, 8, 1}, {12, kOpen, 0}, {11, kOpen, 1}};
     auto as = all_silent(sil, 2, 20);
     assert(as.size() == 2 && as[0].start == 3 && as[0].end == 8 && as[0].channel == -2 && as[1].start == 12 &&
            as[1].end == 20);
     assert(all_silent(sil, 0, 20).empty());
-    assert(all_silent(sil, 3, 20).empty());  // channel 2 never silent
+    assert(all_silent(sil, 3, 20).empty());  // 채널 2는 무음 없음
     auto mi = merge_all_channels(judge(sil, 1, 20), judge(as, 1, 20));
-    // ch0 [2,9] and ch1 [11,20] stick out of the "all" spans: kept; ch1 [3,8] and ch0 [12,20]: replaced
+    // ch0 [2,9], ch1 [11,20]은 "all" 구간 밖으로 벗어나 유지; ch1 [3,8], ch0 [12,20]은 대체됨
     assert(mi.size() == 4 && mi[0].channel == 0 && mi[1].channel == -2 && mi[2].channel == 1 && mi[3].channel == -2);
 
-    // black with silence: overlap only
+    // black과 무음: 겹치는 구간만
     auto bi = intersect({{1, 6}}, as, 20);
     assert(bi.size() == 1 && bi[0].start == 3 && bi[0].end == 6);
     std::puts("test_rules OK");

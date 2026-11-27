@@ -29,10 +29,10 @@ namespace {
 // 상수: kHead = 파일 앞에서 읽는 바이트 수(4 MiB; 형식 판별, TS 구조 스캔, MXF/PS 헤더 탐색에 공용).
 // kMoovMax = 이보다 큰 moov 박스는 메모리에 올려 파싱하지 않음(진단 생략). kTooSmall = 이보다 작으면 D01
 // (단 HLS 플레이리스트는 원래 작으므로 제외). kDecodeS = D62 판정에 쓰는 "처음 N초"(초 단위).
-constexpr long long kHead = 4 << 20;       // bytes of TS structure scanned
-constexpr long long kMoovMax = 64 << 20;   // larger moov boxes are not parsed
+constexpr long long kHead = 4 << 20;       // TS 구조 스캔 바이트 수
+constexpr long long kMoovMax = 64 << 20;   // 이보다 큰 moov box는 파싱하지 않는다
 constexpr long long kTooSmall = 1024;
-constexpr double kDecodeS = 5.0;           // D62: first N seconds
+constexpr double kDecodeS = 5.0;           // D62: 처음 N초
 
 using A = Finding::Action;
 
@@ -47,7 +47,7 @@ std::string hex(long long v) {
     return s;
 }
 
-// ---- format detection ----
+// ---- 포맷 감지 ----
 
 // magic: 파일 앞부분 h(최대 4 MiB)의 매직 바이트로 컨테이너 형식을 판별한다.
 // 반환: "hls","mp4","ts","m2ts","ps","wav","avi","mkv","mxf" 또는 ""(불명). 판별 순서가 곧 우선순위:
@@ -74,8 +74,8 @@ std::string magic(const std::vector<uint8_t>& h) {
     if (at(0, "\x1A\x45\xDF\xA3")) return "mkv";
     static const uint8_t mxf[] = {0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0D, 0x01, 0x02};
     auto lim = h.begin() + std::min<size_t>(n, 65536 + sizeof mxf);
-    if (std::search(h.begin(), lim, mxf, mxf + sizeof mxf) != lim) return "mxf";  // run-in up to 64 KB
-    S = ts_find_sync(b, n, &off);  // TS after leading garbage (reported as D10)
+    if (std::search(h.begin(), lim, mxf, mxf + sizeof mxf) != lim) return "mxf";  // run-in 최대 64 KB
+    S = ts_find_sync(b, n, &off);  // 앞쪽 쓰레기 바이트 뒤의 TS (D10으로 보고)
     if (S) return S == 192 ? "m2ts" : "ts";
     return "";
 }
@@ -83,7 +83,7 @@ std::string magic(const std::vector<uint8_t>& h) {
 // ext_formats: 확장자(대소문자 무시)가 가질 수 있는 형식을 " ts m2ts " 처럼 공백으로 감싼 문자열로 반환.
 // 호출 측이 " <format> "을 strstr로 찾아 D03(확장자-실제 형식 불일치) 여부를 판단한다.
 // 모르는 확장자는 nullptr -> 검사하지 않음.
-// Formats an extension may legitimately hold; unknown extensions are not checked.
+// 확장자가 정당하게 담을 수 있는 포맷. 알 수 없는 확장자는 검사하지 않는다.
 const char* ext_formats(std::string e) {
     for (auto& c : e) c = std::tolower((unsigned char)c);
     if (e == "ts" || e == "m2t" || e == "trp" || e == "tp" || e == "mts" || e == "m2ts") return " ts m2ts ";
@@ -129,7 +129,7 @@ void ts_diag(const std::string& path, long long size, ProbeResult& r) {
     if (scrambled && scrambled == present)
         for (auto& f : r.findings)
             if (f.code == "D14") f.action = A::Stop;
-    // Last packet cut mid-way (only structure-visible truncation; packet-aligned cuts are not detectable here).
+    // 마지막 패킷이 중간에 잘림 (구조로 보이는 잘림만 해당. 패킷 경계에서 잘린 경우는 여기서 감지 불가).
     // D15: 파일 앞 64 KB에서 첫 sync 위치(start)를 다시 찾는다. M2TS(192)는 sync가 패킷 시작보다
     // 4바이트 뒤이므로 start = q0 - 4. (파일 크기 - start) % 패킷크기 가 0이 아니면 마지막 패킷이 중간에 잘린 것.
     // pos는 잘린 마지막 패킷의 시작 offset(= size - 나머지 바이트).
@@ -159,7 +159,7 @@ struct Trak {
     uint32_t const_size = 0, count = 0;
     std::vector<uint32_t> sizes;
     std::vector<uint64_t> chunks;
-    std::vector<std::pair<uint32_t, uint32_t>> stsc;  // first_chunk (1-based), samples_per_chunk
+    std::vector<std::pair<uint32_t, uint32_t>> stsc;  // first_chunk (1부터 시작), samples_per_chunk
 };
 // Moov: moov 파싱 결과. traks = trak 목록, enc = 암호화 단서(encv/enca 샘플 엔트리와 schm 타입, 또는 "pssh"); 비어 있으면 비암호화.
 struct Moov {
@@ -220,7 +220,7 @@ void walk(const uint8_t* p, size_t n, Moov& m, Trak* t) {
             if (!t->const_size)
                 for (size_t k = 0; k < t->count && 12 + 4 * k + 4 <= bn; ++k) t->sizes.push_back(be32(b + 12 + 4 * k));
         } else if (t && type == "stz2") {
-            t->stsz = true;  // compact sizes: presence only
+            t->stsz = true;  // compact sizes: 존재 여부만 기록
         } else if (t && (type == "stco" || type == "co64") && bn >= 8) {
             t->stco = true;
             size_t w = type == "stco" ? 4 : 8;
@@ -239,7 +239,7 @@ void walk(const uint8_t* p, size_t n, Moov& m, Trak* t) {
 // 계산: 청크 k의 샘플 수는 stsc 런에서 결정(런 인덱스 e를 k+1 기준으로 전진), 샘플 크기 합은
 // 고정 크기면 const_size*n, 아니면 sizes[]의 해당 구간 합. 남은 샘플 수(total - s)를 넘지 않게 제한한다.
 // 청크 끝 = chunks[k] + 합.
-// Byte offset of the first chunk whose samples end past EOF, -1 if none.
+// 샘플이 EOF를 넘어 끝나는 첫 chunk의 바이트 오프셋, 없으면 -1.
 long long chunk_past_eof(const Trak& t, long long size) {
     uint64_t total = t.sizes.empty() ? t.count : t.sizes.size(), s = 0;
     size_t e = 0;
@@ -295,7 +295,7 @@ void mp4_diag(const std::string& path, long long size, ProbeResult& r) {
         else r.findings.push_back({"D20", mdat ? "mdat만 있고 moov 없음 (녹화·전송 중단 추정)" : "moov 없음", -1, A::Stop});
         return;
     }
-    if (moov_size > kMoovMax) return;  // ponytail: huge moov skipped; stream it if such files show up
+    if (moov_size > kMoovMax) return;  // ponytail: 거대한 moov는 건너뜀. 그런 파일이 나오면 스트리밍 방식으로 처리
     std::vector<uint8_t> buf(moov_size);
     f.seekg(moov_off);
     f.read(reinterpret_cast<char*>(buf.data()), moov_size);
@@ -317,7 +317,7 @@ void mp4_diag(const std::string& path, long long size, ProbeResult& r) {
     }
 }
 
-// ---- short decode (D60..D62) ----
+// ---- 짧은 디코드 (D60..D62) ----
 
 // decode_diag: libav로 파일을 열어 각 영상/오디오 스트림의 첫 프레임이 실제로 디코딩되는지 시험.
 // 컨테이너 구조가 멀쩡해도 코덱 문제로 재생이 안 되는 경우를 잡는다. Stop 판정이 없을 때만 호출됨(HLS 제외).
@@ -397,7 +397,7 @@ void decode_diag(const std::string& path, ProbeResult& r) {
 
 // ---- MXF (D30/D31) ----
 
-// Partition pack key (13 bytes; byte 13: 0x02 header, 0x03 body, 0x04 footer) and Random Index Pack key.
+// Partition pack key (13바이트. 13번째 바이트: 0x02 header, 0x03 body, 0x04 footer)와 Random Index Pack key.
 const uint8_t kPart[] = {0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0D, 0x01, 0x02, 0x01, 0x01};
 const uint8_t kRip[] = {0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0D, 0x01, 0x02, 0x01, 0x01, 0x11, 0x01, 0x00};
 
@@ -415,7 +415,7 @@ void mxf_diag(const std::string& path, long long size, const std::vector<uint8_t
         r.findings.push_back({"D30", "MXF 헤더 파티션 없음", it == head.end() ? -1 : pos, A::Stop});
         return;
     }
-    // ponytail: walks every KLV with one seek each; fine for files up to a few GB, read in blocks if slow.
+    // ponytail: KLV마다 seek 한 번씩 하며 순회. 수 GB 파일까지는 무방하고, 느리면 블록 단위로 읽을 것.
     std::ifstream f(path, std::ios::binary);
     bool footer = false;
     long long bad = -1;
@@ -468,7 +468,7 @@ void ps_diag(long long size, const std::vector<uint8_t>& head, ProbeResult& r) {
         r.findings.push_back({"D40", "PS pack header 반복 없음 (앞 4 MB에 00 00 01 BA가 1개)", -1, A::Partial});
 }
 
-// ---- HLS (D50): playlist syntax, segment files, encryption ----
+// ---- HLS (D50): 플레이리스트 문법, 세그먼트 파일, 암호화 ----
 
 // hls_diag: HLS 플레이리스트(.m3u8)를 텍스트로 한 줄씩 검사. 모두 D50.
 //  - 문법: #EXTINF / #EXT-X-STREAM-INF 태그 다음에는 URI 줄이 와야 하고(want_uri), 태그 없는 URI도 오류,
@@ -500,7 +500,7 @@ void hls_diag(const std::string& path, ProbeResult& r) {
         if (!want_uri) syntax("#EXTINF 없는 URI");
         want_uri = false;
         ++segs;
-        if (line.find("://") != std::string::npos) continue;  // ponytail: remote segments are not fetched
+        if (line.find("://") != std::string::npos) continue;  // ponytail: 원격 세그먼트는 가져오지 않음
         std::string file = line.substr(0, line.find('?'));
         if (file[0] != '/' && !(file.size() > 1 && file[1] == ':')) file = dir + file;
         if (!std::ifstream(file)) lost++, missing = missing.empty() ? line : missing;
@@ -513,7 +513,7 @@ void hls_diag(const std::string& path, ProbeResult& r) {
                               -1, lost == segs ? A::Stop : A::Partial});
 }
 
-}  // namespace
+}  // namespace 끝
 
 // ProbeResult::stop: Stop action finding이 하나라도 있으면 true (이후 품질 검사 생략 신호).
 bool ProbeResult::stop() const {
@@ -551,7 +551,7 @@ ProbeResult probe(const std::string& path) {
         r.findings.push_back({"D02", std::string("형식 불명 (매직 바이트 불일치)") + (zeros ? ", 앞부분 0x00: 전송 미완료 추정" : ""), 0, A::Stop});
         return r;
     }
-    if (r.unsupported()) return r;  // rejected by the CLI; skip the costly diagnostics
+    if (r.unsupported()) return r;  // CLI가 거부함. 비용이 큰 진단은 건너뜀
     size_t slash = path.find_last_of("/\\"), dot = path.find_last_of('.');
     if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
         const char* ok = ext_formats(path.substr(dot + 1));
@@ -562,7 +562,7 @@ ProbeResult probe(const std::string& path) {
     if (r.format == "mp4") mp4_diag(path, size, r);
     if (r.format == "mxf") mxf_diag(path, size, head, r);
     if (r.format == "ps") ps_diag(size, head, r);
-    if (r.format == "hls") hls_diag(path, r);  // HLS segments are not decoded here
+    if (r.format == "hls") hls_diag(path, r);  // HLS 세그먼트는 여기서 디코드하지 않음
     if (!r.stop() && r.format != "hls") decode_diag(path, r);
     return r;
 }

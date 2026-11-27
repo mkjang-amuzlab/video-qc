@@ -26,7 +26,7 @@ std::string quote(const std::string& s) {
             std::snprintf(buf, sizeof buf, "\\u%04x", c);
             r += buf;
         } else {
-            r += char(c);  // UTF-8 passes through
+            r += char(c);  // UTF-8은 그대로 통과
         }
     }
     return r + "\"";
@@ -39,7 +39,7 @@ std::string fmt(const char* f, double v) {
     return buf;
 }
 
-}  // namespace
+}  // namespace 끝
 
 // 한국어: JSON 리포트 생성. 구조:
 //   { "file", "template", "duration_s", "fps",
@@ -110,8 +110,8 @@ std::string hms(double s) {  // 00:00:14.447
 // 한국어: TCR(타임코드) 계산. 프레임 번호 f 와 fps 로 "HH:MM:SS;FF" 를 만든다.
 // n = round(fps) 를 초당 프레임 수로 보고 (29.97 -> 30), 초 = f / n, 프레임 = f % n 이다.
 // 즉 non-drop-frame 방식이라 29.97fps 긴 영상에서는 실제 시각과 어긋날 수 있다 (아래 ponytail 주석 참고).
-// ponytail: non-drop-frame count at the nominal rate (29.97 -> 30), like Aurora's "TCR (from start)" on short
-// clips; add drop-frame numbering if long 29.97 files must match to the frame.
+// ponytail: 공칭 rate 기준 non-drop-frame 카운트 (29.97 -> 30). 짧은 클립에서 Aurora의 "TCR (from start)"와 동일.
+// 긴 29.97 파일을 프레임 단위로 맞춰야 하면 drop-frame 넘버링을 추가할 것.
 std::string tcr(long f, double fps) {
     long n = std::max(1L, std::lround(fps)), s = f / n;
     char b[40];
@@ -157,7 +157,7 @@ std::string rule_text(const ItemResult& it, const Template& t) {
 
 // 한국어: 오류 구간이 클립에서 차지하는 범위 표기. 비디오(4xxx) 항목은 프레임 수(구간 길이*fps / 전체 길이*fps),
 // 오디오(6xxx) 항목은 초 단위, 그 외는 빈 문자열. 비율은 구간 합계 / 전체 길이 * 100.
-// "(16 / 480 frames, 3.33% of clip)" for video items, seconds for audio items, nothing for the rest.
+// video 항목은 "(16 / 480 frames, 3.33% of clip)", audio 항목은 초 단위, 나머지는 표시 없음.
 std::string extent(const ItemResult& it, const Detections& d) {
     double c = covered(it), pct = d.duration > 0 ? c / d.duration * 100 : 0;
     if (it.id[0] == '4' && d.fps > 0)
@@ -173,7 +173,7 @@ std::string bar(const std::string& title, const char* color) {
 }
 
 // 한국어: 키/값 행을 2단으로 나눠 출력. 앞쪽 절반(올림)은 왼쪽 열, 나머지는 오른쪽 열 (세로 우선 채움).
-// Key/value rows in two columns, filled column-major like the Aurora stream boxes.
+// 2열 key/value 행. Aurora stream box처럼 열 우선으로 채운다.
 std::string grid(const std::vector<std::pair<std::string, std::string>>& rows) {
     std::string h = "<div class=\"grid\"><div>";
     size_t half = (rows.size() + 1) / 2;
@@ -189,7 +189,7 @@ std::string grid(const std::vector<std::pair<std::string, std::string>>& rows) {
 //   Y(s) = 180 - s/5*170 (점수 0~5 를 y 180~10 으로, 위쪽이 높은 점수). 가로 점선은 점수 0~5 눈금,
 //   하단 라벨은 시간 5개 지점(HH:MM:SS), 빨간 선은 3.0점 임계값, 파란 polyline 이 샘플 점수.
 //   히스토그램 영역: x 600~800 (폭 200), 0.5점 간격 10개 bin(막대 폭 19, 간격 20), 막대 높이 = 샘플 비율 * 170.
-// PVQ score over time (red line = 3.0 threshold) and score histogram, inline SVG.
+// 시간에 따른 PVQ score(빨간 선 = 3.0 임계값)와 score 히스토그램, inline SVG.
 std::string pvq_chart(const PvqResult& r, double duration) {
     double end = duration > 0 ? duration : r.samples.empty() ? 1 : r.samples.back().first + 0.5;
     auto X = [&](double t) { return 40 + t / end * 500; };
@@ -205,7 +205,7 @@ std::string pvq_chart(const PvqResult& r, double duration) {
     for (const auto& [t, s] : r.samples) h += fmt("%.1f,", X(t)) + fmt("%.1f ", Y(s));
     h += "\"/>";
     // 한국어: bin 인덱스 = int(점수*2) 를 0~9 로 제한 (점수 5.0 은 마지막 bin 에 포함).
-    // histogram: 10 bins of 0.5 points, bar height = share of samples
+    // 히스토그램: 0.5점 단위 10개 bin, 막대 높이 = 샘플 비율
     int bins[10] = {};
     for (const auto& p : r.samples) bins[std::min(9, std::max(0, int(p.second * 2)))]++;
     h += "<g font-size=\"11\" text-anchor=\"middle\"><rect x=\"600\" y=\"10\" width=\"200\" height=\"170\" fill=\"none\" stroke=\"#999\"/>";
@@ -237,7 +237,7 @@ std::string instance_cell(const ItemResult& it, const Instance& x, const Detecti
     return h + at("Ends at", x.end, ef);
 }
 
-}  // namespace
+}  // namespace 끝
 
 // 한국어: HTML 리포트 생성 (선언부 주석 참고). 문서 전체를 문자열 h 에 이어 붙여 만든다.
 std::string to_html(const std::string& file, const Template& t, const Detections& d,
@@ -274,7 +274,7 @@ std::string to_html(const std::string& file, const Template& t, const Detections
         "</style></head><body>\n<div class=\"box head\"><div><p>VQA</p><p>File-based video QC</p></div>"
         "<div><p><b><u>Job Report</u></b></p></div><div></div></div>\n";
 
-    // Status / input parameters
+    // Status / 입력 파라미터
     // 왼쪽 칸: 상태("Completed" 또는 "Completed, with Errors")와 시작/종료/소요 시간 (job.started 가 있을 때만).
     // 오른쪽 칸: 입력 파일 정보 (경로, 파일 크기 - 조회 실패 시 생략, 템플릿 이름, 길이와 fps).
     h += "<div class=\"box cols\" style=\"padding:0\"><div style=\"padding:0\">" +
@@ -286,7 +286,7 @@ std::string to_html(const std::string& file, const Template& t, const Detections
          esc(file) + "</p>" + (ec ? "" : "<p>File Size: " + std::to_string(size) + " bytes</p>") + "<p>Template Used: " +
          esc(t.name) + "</p><p>Duration: " + hms(d.duration) + fmt(" · %.3f fps", d.fps) + "</p></div></div></div>\n";
 
-    // Test summary: 300.x collapse into one "300" row, like Aurora
+    // Test summary: Aurora처럼 300.x를 "300" 한 행으로 합친다
     // 한국어: 항목별 한 줄(ID 링크, 이름, 오류 구간 비율 %, 상태). N/A 는 비율 대신 "-".
     // 300.x 항목들은 "300 Container Syntax Tests" 한 줄로 합친다: 비율은 구간 합계 / 길이, 상태는
     // 모두 N/A 면 N/A, 하나라도 instance 가 있으면 ERROR, 아니면 OK. 링크는 첫 오류 항목(없으면 "details")으로 건다.
@@ -311,7 +311,7 @@ std::string to_html(const std::string& file, const Template& t, const Detections
         if (it.id.rfind("300.", 0) != 0) row(it.id, it.instances.empty() ? "details" : it.id, it.name, covered(it) / dur * 100, status(it));
     h += "</table><p style=\"text-align:right;padding:0 8px\"><a href=\"#details\">[Jump To Analysis Details]</a></p></div>\n";
 
-    // Stream summary and other info sections (4024 goes to Measurement Results)
+    // Stream summary 및 기타 info section (4024는 Measurement Results로 간다)
     // 한국어: 각 Section 을 회색 제목 막대 + 2단 키/값 박스로 출력. 4024 섹션과 빈 섹션은 건너뛴다
     // (PVQ 통계는 아래 Measurement Results 에서 직접 계산해 표시).
     for (const auto& s : sections) {
@@ -330,7 +330,7 @@ std::string to_html(const std::string& file, const Template& t, const Detections
              pvq_chart(*job.pvq, d.duration) + "</div></div>\n";
     }
 
-    // Analysis summary
+    // 분석 요약(Analysis Summary)
     // 한국어: "고유 오류 수(전체 instance 수)" 와 오류 항목별 한 줄(instance 개수, truncated 면 "+" 표시, 범위, ID 링크,
     // 이름, 첫 발생 위치로 이동). 검사하지 않은(N/A) 항목은 ID 만 모아 회색 문구로 나열한다.
     h += bar("Analysis Summary", top) + "<p style=\"text-align:center\"><span class=\"bar gray\">Template Used - " + esc(t.name) +
@@ -347,7 +347,7 @@ std::string to_html(const std::string& file, const Template& t, const Detections
         h += "</p>";
     }
 
-    // Analysis details
+    // 분석 상세(Analysis Details)
     // 한국어: 오류 항목마다 제목(앵커 id = 항목 ID), instance 수(truncated 면 100건까지만 표시), 범위, Rule Type 을 쓰고
     // instance 별로 한 행 출력한다. 왼쪽 칸 = 위반 규칙 설명(rule_text) + 있으면 note(예: PVQ 구간 평균 점수),
     // 오른쪽 칸 = 위치 정보(instance_cell).
@@ -365,7 +365,7 @@ std::string to_html(const std::string& file, const Template& t, const Detections
         h += "</table>\n";
     }
 
-    // Template information
+    // 템플릿 정보(Template Information)
     // 한국어: 사용한 템플릿의 이름과 항목별 기준값(Template 필드 값)을 나열한다. 4024 기준(3점, 5%, 10초)은
     // 템플릿 필드가 아니라 pvq.cpp 의 상수(kBad/5%/kWindow)와 같은 고정 문구다.
     h += "<div style=\"margin-top:18px\">" + bar("Template Information", "gray") + "</div><p style=\"font-size:15px\">Template Name: " +

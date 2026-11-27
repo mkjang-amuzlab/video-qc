@@ -1,5 +1,5 @@
-# End-to-end: run the vqa CLI and check its JSON / exit codes.
-# Usage: cmake -DVQA=<vqa> -DS=<samples dir> -DTMP=<scratch dir> -P e2e.cmake
+# End-to-end: vqa CLI를 실행해 JSON / 종료 코드를 검증함.
+# 사용법: cmake -DVQA=<vqa> -DS=<samples dir> -DTMP=<scratch dir> -P e2e.cmake
 function(run)
   execute_process(COMMAND "${VQA}" ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
   set(rc "${rc}" PARENT_SCOPE)
@@ -45,7 +45,7 @@ has("${err}" "no_such_file.ts")
 run("${S}/black5.ts" --template NOPE)
 expect("unknown template must exit 2" rc EQUAL 2)
 
-# Template from a JSON file: 0.5 s black threshold flags black3's 3 s black under any name.
+# JSON 파일 템플릿: 0.5 s black 임계값이면 이름과 무관하게 black3의 3 s black이 검출됨.
 file(WRITE "${TMP}/cust.json" "{\"name\": \"CUST\", \"black_s\": 0.5}")
 run("${S}/black3.ts" --template "${TMP}/cust.json")
 expect("json template exit code" rc EQUAL 0)
@@ -55,7 +55,7 @@ file(WRITE "${TMP}/bad.json" "{\"nope\": 1}")
 run("${S}/black3.ts" --template "${TMP}/bad.json")
 expect("bad json template must exit 2" rc EQUAL 2)
 
-# Track A2 items and HTML
+# Track A2 항목 및 HTML
 run("${S}/smptebars.ts" --html "${TMP}/r.html")
 expect("html exit code" rc EQUAL 0)
 has("${out}" "\"id\": \"4012\"")
@@ -69,7 +69,7 @@ run("${S}/smptebars.ts" --pdf "${TMP}/r.pdf")
 expect("pdf exit code" rc EQUAL 0)
 file(READ "${TMP}/r.pdf" pdf LIMIT 5)
 has("${pdf}" "%PDF-")
-run("${S}/clip.wav")  # WAV/AVI/MKV: message and exit 3 before any analysis (clipping covered by test_analyze)
+run("${S}/clip.wav")  # WAV/AVI/MKV: 분석 전에 메시지 출력 후 exit 3 (clipping은 test_analyze에서 검증)
 expect("wav is unsupported" rc EQUAL 3)
 has("${err}" "미지원 포맷 (wav)")
 run("${S}/video_only.ts")
@@ -77,7 +77,7 @@ has("${out}" "\"status\": \"N/A\"")
 run("${S}/corrupt.ts")
 has("${out}" "\"id\": \"103\", \"name\": \"Decode Error\", \"status\": \"ERROR\"")
 
-# Track B/C wiring: 102 first, 300.x for TS, 4024 N/A without --pvq
+# Track B/C 연결: 102 우선, TS는 300.x, --pvq 없으면 4024는 N/A
 run("${S}/black5.ts")
 has("${out}" "\"id\": \"102\"")
 has("${out}" "\"id\": \"300.1.1\"")

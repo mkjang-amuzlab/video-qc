@@ -19,7 +19,7 @@ std::optional<Template> builtin_template(std::string_view name) {
 
 namespace {
 
-// Minimal flat-object reader: {"key": number | "string" | true | false, ...}. No nesting, no escapes.
+// 최소 flat 객체 리더: {"key": number | "string" | true | false, ...}. 중첩 없음, 이스케이프 없음.
 // j: 파싱 대상 JSON 텍스트(참조, 수명은 호출자 책임), i: 현재 읽기 위치(바이트 오프셋).
 // 에러 메시지의 "near byte N"에 이 i 값이 쓰인다.
 struct Reader {
@@ -54,7 +54,7 @@ bool num(const std::string& s, double& out) {
     return !s.empty() && *end == '\0';
 }
 
-}  // namespace
+}  // namespace 끝
 
 // 템플릿 로드. 처리 순서:
 //   1) s가 내장 템플릿 이름이면 그대로 반환.

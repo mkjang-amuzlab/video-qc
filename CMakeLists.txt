@@ -4,7 +4,7 @@ project(vqa VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_options(-Wall -Wextra)
-add_compile_definitions(__STDC_CONSTANT_MACROS)  # required by FFmpeg headers in C++
+add_compile_definitions(__STDC_CONSTANT_MACROS)  # C++에서 FFmpeg 헤더를 쓰려면 필요함
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavfilter libavutil libswresample)
@@ -38,7 +38,7 @@ add_test(NAME e2e COMMAND ${CMAKE_COMMAND} -DVQA=$<TARGET_FILE:vqa> -DS=${SAMPLE
          -P ${CMAKE_SOURCE_DIR}/tests/e2e.cmake)
 set_tests_properties(e2e PROPERTIES FIXTURES_REQUIRED samples)
 
-# Track B: 102 Quick Scan / 102-D diagnosis, 300 TS container checks.
+# Track B: 102 Quick Scan / 102-D 진단, 300 TS 컨테이너 검사.
 target_sources(vqa_core PRIVATE src/probe.cpp src/ts_check.cpp)
 add_executable(test_container tests/test_container.cpp)
 target_link_libraries(test_container PRIVATE vqa_core)
@@ -46,7 +46,7 @@ target_compile_definitions(test_container PRIVATE SAMPLES_DIR="${SAMPLES_DIR}" T
 add_test(NAME container COMMAND test_container)
 set_tests_properties(container PROPERTIES FIXTURES_REQUIRED samples)
 
-# 4024 PVQ: ONNX Runtime (Dockerfile installs it under /opt/onnxruntime)
+# 4024 PVQ: ONNX Runtime(Dockerfile이 /opt/onnxruntime에 설치함)
 find_path(ORT_INCLUDE onnxruntime_cxx_api.h PATHS /opt/onnxruntime/include REQUIRED)
 find_library(ORT_LIB onnxruntime PATHS /opt/onnxruntime/lib REQUIRED)
 target_sources(vqa_core PRIVATE src/pvq.cpp)

@@ -35,7 +35,7 @@ std::vector<Instance> short_scenes(const std::vector<Cut>& cuts, double fps, int
         if (frames > max_frames) continue;
         // 플래시 제외: 짧은 샷 이전 화면(a.before)과 짧은 샷 이후 첫 화면(b.at)의 8x8 휘도 차이 합이
         // 픽셀당 평균 10 이하이면 "원래 화면으로 복귀"한 것으로 보고 오류에서 뺀다.
-        int diff = 0;  // flash: the picture after the short shot is the one before it
+        int diff = 0;  // flash: 짧은 샷 뒤의 화면이 그 앞의 화면과 같음
         for (size_t i = 0; i < a.before.size(); ++i) diff += std::abs(int(a.before[i]) - int(b.at[i]));
         if (diff <= 10 * int(a.before.size())) continue;
         out.push_back({a.t, b.t, -1, -1, std::to_string(frames) + " frames"});
@@ -64,7 +64,7 @@ std::vector<Interval> intersect(const std::vector<Interval>& a0, const std::vect
     };
     auto a = prep(a0), b = prep(b0);
     std::vector<Interval> out;
-    // ponytail: two-pointer assumes each list is non-overlapping (true per detector / per channel).
+    // ponytail: two-pointer는 각 목록이 겹치지 않는다고 가정 (검출기별/채널별로 성립).
     for (size_t i = 0, j = 0; i < a.size() && j < b.size();) {
         double s = std::max(a[i].start, b[j].start), e = std::min(a[i].end, b[j].end);
         if (s < e) out.push_back({s, e});

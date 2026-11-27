@@ -18,20 +18,20 @@ struct Template {
     //   silence_s : 6002 Silence 최소 지속시간(초)
     //   silence_db: 무음 판정 레벨(dB, 예: -70). 검출기(analyze)에서 사용
     double black_s, freeze_s, silence_s, silence_db;
-    int short_scene_frames = 8;     // 4022: cut-to-cut gap of this many frames or fewer is an error
-    double mb_area_pct = 0.05;      // 4001: one broken-block region at least this % of the frame
-    double center_tol = 0.01;       // 4023: margin difference allowed, fraction of width/height
-    double clip_dbfs = -0.1;        // 6001: |sample| at or above this level ...
-    int clip_samples = 3;           // ... for this many consecutive samples
+    int short_scene_frames = 8;     // 4022: 컷 간격이 이 프레임 수 이하이면 오류
+    double mb_area_pct = 0.05;      // 4001: 깨진 블록 영역 하나가 프레임의 최소 이 % 이상
+    double center_tol = 0.01;       // 4023: 허용되는 여백 차이, 폭/높이의 비율
+    double clip_dbfs = -0.1;        // 6001: |sample|이 이 레벨 이상이고 ...
+    int clip_samples = 3;           // ... 이 개수만큼 연속된 샘플
     // true면 Black/Freeze 구간 중 "모든 오디오 채널이 동시에 무음인 부분"만 인정(main.cpp에서 교집합).
     // 오디오가 없으면 이 옵션은 무시된다.
-    bool black_with_silence = false, freeze_with_silence = false;  // 4002.001/.003 option
+    bool black_with_silence = false, freeze_with_silence = false;  // 4002.001/.003 옵션
 };
 
 // 내장 템플릿 조회. "AMUZ_ORIGIN"(black 4s, freeze 6s, silence 6s, -70dB),
 // "AMUZ_TRANSCODED"(black 0.2s, freeze 2s, silence 1s, -70dB). 그 외 이름이면 nullopt.
 std::optional<Template> builtin_template(std::string_view name);
 
-// Built-in name, or a flat JSON file (*.json) whose keys override AMUZ_ORIGIN.
-// On failure returns nullopt and puts the reason in *err.
+// 내장 이름, 또는 키가 AMUZ_ORIGIN을 덮어쓰는 flat JSON 파일 (*.json).
+// 실패하면 nullopt를 반환하고 이유를 *err에 넣는다.
 std::optional<Template> load_template(const std::string& name_or_path, std::string* err);

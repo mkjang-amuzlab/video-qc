@@ -22,7 +22,7 @@ int main() {
 
     auto d = analyze(S("black5.ts"), O);
     assert(judge(d.black, O.black_s, d.duration).size() == 1);
-    assert(near(d.black[0].start, 2.002, 0.01) && near(d.black[0].end, 7.007, 0.01));  // TS start offset removed
+    assert(near(d.black[0].start, 2.002, 0.01) && near(d.black[0].end, 7.007, 0.01));  // TS 시작 오프셋 제거됨
     assert(near(d.fps, 29.97, 0.01));
 
     auto b3 = analyze(S("black3.ts"), O);
@@ -45,7 +45,7 @@ int main() {
 
     assert(judge(analyze(S("corrupt.ts"), O).black, O.black_s, 9.0).size() == 1);
 
-    // Audio: AAC frame boundaries, so 0.05 s tolerance.
+    // 오디오: AAC 프레임 경계이므로 허용 오차 0.05 s.
     auto s = analyze(S("silence7.ts"), O);
     auto si = judge(s.silence, O.silence_s, s.duration);
     assert(s.audio_channels == 2 && si.size() == 2 && si[0].channel != si[1].channel);
@@ -59,10 +59,10 @@ int main() {
     auto ei = judge(e.silence, T.silence_s, e.duration);
     assert(ei.size() == 2 && near(ei[0].end, e.duration, 0.05));
 
-    auto m = analyze(S("motion.ts"), T);  // raw has sub-ms zero-crossing hits at d=0; none may pass judging
+    auto m = analyze(S("motion.ts"), T);  // raw에는 d=0에서 sub-ms zero-crossing 검출이 있으나 판정 통과는 없어야 함
     assert(judge(m.silence, T.silence_s, m.duration).empty());
 
-    // 2.0 -> 5.1 at 5 s: graph is rebuilt instead of aborting; new channels are checked too.
+    // 5 s에 2.0 -> 5.1 전환: 중단 대신 그래프를 재구성하며 새 채널도 검사함.
     auto lc = analyze(S("layout_change.ts"), T);
     auto lci = judge(lc.silence, T.silence_s, lc.duration);
     bool ch5 = false;
@@ -73,37 +73,37 @@ int main() {
     auto tai = judge(ta.silence, O.silence_s, ta.duration);
     assert(ta.audio_channels == 4 && tai.size() == 2 && tai[0].channel >= 2 && tai[1].channel >= 2);
 
-    // 4012 colour bars: SMPTE in the middle second, EBU 10-bit 4:2:2 throughout; none in testsrc
+    // 4012 컬러바: 중간 1초는 SMPTE, 전 구간 EBU 10-bit 4:2:2; testsrc에는 없음
     auto cb = analyze(S("smptebars.ts"), O);
     assert(cb.colorbar.size() == 1 && near(cb.colorbar[0].start, 2.0) && near(cb.colorbar[0].end, 3.0));
     assert(analyze(S("ebubars10.mov"), O).colorbar.size() == 1);
     assert(m.colorbar.empty() && m.clips.empty() && m.decode_errors.empty());
 
-    // 4022: 5-frame scene -> 1 instance; 2-frame flash back to the same picture -> none
+    // 4022: 5프레임 장면 -> 1건; 같은 화면으로 돌아가는 2프레임 flash -> 없음
     auto ss = analyze(S("short_scene.ts"), O);
     assert(short_scenes(ss.cuts, ss.fps, O.short_scene_frames).size() == 1);
     auto fl = analyze(S("flash.ts"), O);
     assert(fl.cuts.size() == 2 && short_scenes(fl.cuts, fl.fps, O.short_scene_frames).empty());
 
-    // 4023: 200x200 picture at (20,20) in 320x240 -> not centred; full frame -> centred
+    // 4023: 320x240 내 (20,20)의 200x200 화면 -> 중앙 아님; 전체 프레임 -> 중앙
     assert(not_centered(analyze(S("offcenter.ts"), O), O.center_tol).size() == 1);
     assert(not_centered(m, O.center_tol).empty());
 
-    // 6001: 1.5x sine clipped by s16 from 1.0 s on channel 0, values stuck at full scale
+    // 6001: 채널 0에서 1.0 s부터 1.5배 사인파가 s16으로 clip되어 값이 풀스케일에 고정됨
     auto cl = analyze(S("clip.wav"), O);
     assert(!cl.clips.empty() && cl.clips[0].channel == 0 && near(cl.clips[0].start, 1.0, 0.02) && cl.clips[0].same_value);
 
-    // 4001 (provisional criteria): sudden grid-aligned block in one frame -> one short instance; none in clean content
+    // 4001 (잠정 기준): 한 프레임에 갑자기 나타난 그리드 정렬 블록 -> 짧은 1건; 정상 콘텐츠에는 없음
     auto mb = analyze(S("macroblock.ts"), O);
     assert(mb.macroblock.size() == 1 && near(mb.macroblock[0].start, 1.001) && mb.macroblock[0].end - mb.macroblock[0].start < 0.05);
     auto big = O;
-    big.mb_area_pct = 1.0;  // template threshold reaches the video pipe: a 0.33 % block no longer counts
+    big.mb_area_pct = 1.0;  // 템플릿 임계값이 video pipe에 전달됨: 0.33 % 블록은 더 이상 집계되지 않음
     assert(analyze(S("macroblock.ts"), big).macroblock.empty());
     for (auto* x : {&m, &cb, &ss, &fl, &l, &f})
         if (!x->macroblock.empty()) std::fprintf(stderr, "4001 false positive at %.3f\n", x->macroblock[0].start);
     assert(m.macroblock.empty() && cb.macroblock.empty() && ss.macroblock.empty() && fl.macroblock.empty() && l.macroblock.empty());
 
-    // 103: damaged packets are reported; 101 summary rows
+    // 103: 손상 패킷이 보고됨; 101 요약 행
     assert(!analyze(S("corrupt.ts"), O).decode_errors.empty());
     bool gop = false, loud = false;
     for (auto& [k, v] : d.summary) gop |= k == "gop", loud |= k.rfind("loudness", 0) == 0;

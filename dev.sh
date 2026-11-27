@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Sync sources to the build server and run a command in the vqa-dev container.
-#   ./dev.sh                 configure + build + test
-#   ./dev.sh ffmpeg -version any command inside the container (cwd = project root)
-#   VQA_RUN_ARGS="-p 8090:8090" ./dev.sh python3 tools/webui.py   extra docker run args (test web UI)
+# 소스를 빌드 서버로 동기화하고 vqa-dev 컨테이너에서 명령을 실행함.
+#   ./dev.sh                 구성 + 빌드 + 테스트
+#   ./dev.sh ffmpeg -version 컨테이너 안에서 임의 명령 실행(작업 폴더 = 프로젝트 루트)
+#   VQA_RUN_ARGS="-p 8090:8090" ./dev.sh python3 tools/webui.py   docker run 추가 인자(테스트용 웹 UI)
 set -euo pipefail
 HOST=${VQA_HOST:-192.168.0.246}
 DIR=${VQA_DIR:-vqa}
 IMG=${VQA_IMAGE:-vqa-dev}
 cd "$(dirname "$0")"
 
-# ponytail: one-way tar sync, deleted files linger remotely; switch to rsync if that bites.
+# ponytail: 단방향 tar 동기화라 로컬에서 지운 파일이 서버에 남음. 문제가 되면 rsync로 바꿀 것.
 files=$(ls -d Dockerfile .dockerignore CMakeLists.txt src tests models tools 2>/dev/null || true)
 tar -czf - $files | ssh "$HOST" "mkdir -p $DIR && tar -xzf - -C $DIR"
 
