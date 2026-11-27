@@ -207,11 +207,84 @@ JSON 파일은 항상 `AMUZ_ORIGIN` 위에 덮어씀. 트랜스코딩본 기준�
 
 ### 4.4 리포트
 
-- JSON: 최상위에 `file`, `template`, `items`, `sections`가 있음.
-  - `items`: 항목마다 `id`, `name`, `status`(`OK` / `ERROR` / `NA`), `instances`를 담음.
-  - `instances`: 검출 구간마다 `start_s`, `end_s`, `start_frame`, `end_frame`, `channel`(`all`이면 전 채널), 필요 시 `pos`(바이트 위치)와 `note`를 담음.
-  - `sections`: 102 진단, 101 스트림 요약, TS 정보, PVQ 점수(실행 시)를 담음.
-- HTML: 같은 내용을 사람이 읽기 쉬운 형태로 출력함.
+`--out`(생략 시 표준 출력)은 JSON, `--html`은 HTML로 같은 결과를 출력함. 둘 다 UTF-8임.
+
+#### JSON 예시
+
+합성 샘플 `tests/samples/black5.ts`(2.0~7.0 s 블랙)를 기본 템플릿으로 검사한 실제 출력임. 일부 항목은 `…`로 줄임.
+
+```json
+{
+  "file": "tests/samples/black5.ts",
+  "template": "AMUZ_ORIGIN",
+  "duration_s": 9.009,
+  "fps": 29.970,
+  "items": [
+    {"id": "102", "name": "Quick_Scan", "status": "OK", "truncated": false, "instances": []},
+    {"id": "4002.001", "name": "Black", "status": "ERROR", "truncated": false, "instances": [
+      {"start_s": 2.002, "end_s": 7.007, "start_frame": 60, "end_frame": 210, "frames": 150, "channel": null}
+    ]},
+    {"id": "4024", "name": "Perceptual Video Quality", "status": "N/A", "truncated": false, "instances": []},
+    {"id": "300.1.3", "name": "PAT_error", "status": "ERROR", "truncated": false, "instances": [
+      {"start_s": 2.369, "end_s": 2.526, "start_frame": 71, "end_frame": 76, "frames": 5, "channel": null, "pos": 99452, "note": "PAT absent 700 ms"},
+      …
+    ]},
+    …
+  ],
+  "sections": [
+    {"id": "102-D", "title": "재생 불가 진단", "rows": [["format", "ts"], ["result", "ok"]]},
+    {"id": "101", "title": "Stream Summary", "rows": [["format", "MPEG-TS (MPEG-2 Transport Stream)"], ["bit_rate", "289 kb/s"], ["stream 0", "h264 Constrained Baseline, 320x240, 29.970 fps, yuv420p, …"], ["stream 1", "aac LC, 63 kb/s, 48000 Hz, stereo"], ["luma_avg", "154.0 mV"], ["chroma_avg", "Cb 2.2 mV, Cr -3.1 mV"], ["gop", "60..150"], ["loudness 1", "-21.073 LUFS, LRA 0.000 LU, true peak -20.1 dBTP"]]},
+    {"id": "300", "title": "TS", "rows": [["packet_size", "188"], ["packets", "1736"], ["pcr_pid", "0x0100"], ["cbr", "no"], ["300.2.4", "N/A: not CBR (no null packets)"]]}
+  ]
+}
+```
+
+#### 최상위 필드
+
+| 필드 | 내용 |
+|---|---|
+| `file` | 입력 경로(명령줄에 준 그대로) |
+| `template` | 사용한 템플릿 이름(JSON 파일이면 그 안의 `name`) |
+| `duration_s` | 파일 길이(초) |
+| `fps` | 비디오 프레임률. 비디오가 없으면 0 |
+| `items` | 검사 항목 결과 목록 |
+| `sections` | 항목 판정과 별개인 정보 표 목록 |
+
+#### `items[]`
+
+| 필드 | 내용 |
+|---|---|
+| `id` / `name` | 항목 ID와 이름(1절 표 참고) |
+| `status` | `OK`(검출 없음), `ERROR`(1건 이상 검출), `N/A`(검사하지 않음) |
+| `truncated` | 검출이 100건을 넘어 앞 100건만 담았으면 `true` |
+| `instances` | 검출 구간 목록. `OK`·`N/A`면 빈 배열 |
+
+`N/A`가 되는 경우: 102 결과가 Stop(품질 항목 전부), `--pvq` 미지정·PVQ 분석 미완료(4024), CBR이 아닌 TS(300.2.4), TS sync를 찾지 못함(300.x 전부), 해당 스트림 없음(예: 오디오 없는 파일의 6001·6002).
+
+#### `instances[]`
+
+| 필드 | 내용 |
+|---|---|
+| `start_s` / `end_s` | 구간 시작·끝(초). 파일 시작 기준이며 TS 시작 오프셋은 빼서 0부터 셈. 파일 끝까지 이어지면 `end_s` = `duration_s` |
+| `start_frame` / `end_frame` / `frames` | `start_s`·`end_s` × `fps`를 반올림한 프레임 번호와 그 차이 |
+| `channel` | 오디오 채널 번호(0부터, 여러 오디오 스트림은 이어서 번호 매김). `"all"`은 전 채널 동시, `null`은 비디오·컨테이너 항목 |
+| `pos` | 파일 바이트 위치(알 수 있을 때만) |
+| `note` | 부가 설명(예: `PAT absent 700 ms`, 4022 `5 frames`, 4023 여백 값, 4024 평균 점수) |
+
+#### `sections[]`
+
+각 섹션은 `id`, `title`, `rows`(`[키, 값]` 문자열 쌍 목록)로 구성됨.
+
+| id | 내용 |
+|---|---|
+| `102-D` | `format`(판별한 컨테이너), `result`(`ok` / `warn` / `partial` / `stop`), 이어서 진단 코드별 행(예: `["D31", "MXF 잘림: … [partial] @12345"]`, `@` 뒤는 바이트 위치) |
+| `101` | 컨테이너 형식·비트레이트, 스트림별 코덱·해상도·색 정보, `luma_avg`·`chroma_avg`(mV), `gop`(최소..최대 프레임), 오디오 스트림별 `loudness N` |
+| `300` | TS일 때만. 패킷 크기·개수, PCR PID, CBR 여부, N/A 사유 |
+| `4024` | `--pvq` 지정 시만. `samples`(샘플 수), `mean_score`·`min_score`(1~5점), 중단 시 `status: 미완료 (<오류>)` |
+
+#### HTML
+
+외부 파일·스크립트 없는 단일 페이지임. 파일명·템플릿·길이·fps → 섹션 표 → 항목 요약 표(ID, 이름, 상태, 건수. 100건 초과면 `100+`) → 검출이 있는 항목별 상세 표(시작·끝 초와 프레임, 프레임 수, 채널, 바이트 위치, 설명) 순서로 출력함. 상태는 OK 초록, ERROR 빨강, N/A 회색으로 표시함.
 
 ## 5. 라이선스 메모
 
