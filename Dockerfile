@@ -28,3 +28,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf
     && ln -s libonnxruntime.so /opt/onnxruntime/lib/libonnxruntime.so.1 \
     && rm /tmp/ort.nupkg
 ENV LD_LIBRARY_PATH=/opt/ffmpeg/lib:/opt/onnxruntime/lib
+# --pdf: WeasyPrint (BSD) renders the HTML report to PDF; Noto CJK for Korean text.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends weasyprint fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*

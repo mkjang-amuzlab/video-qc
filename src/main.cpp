@@ -7,6 +7,9 @@
 #include <stdexcept>
 #include <string>
 
+#include <spawn.h>
+#include <sys/wait.h>
+
 #include "analyze.h"
 #include "probe.h"
 #include "pvq.h"
@@ -18,11 +21,12 @@
 extern "C" {
 #include <libavutil/avutil.h>
 }
+extern char** environ;
 
 static int usage() {
     std::fprintf(stderr,
                  "usage: vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] "
-                  "[--html report.html] [--pvq <model_dir>]\n");
+                  "[--html report.html] [--pdf report.pdf] [--pvq <model_dir>]\n");
     return 2;  // exit codes: 0 report written, 2 usage/IO error, 3 unsupported format
 }
 
@@ -35,6 +39,20 @@ static bool write(const std::string& path, const std::string& text) {
     return false;
 }
 
+// ponytail: PDF = the HTML report rendered by an external WeasyPrint; no in-process PDF writer.
+static bool write_pdf(const std::string& path, const std::string& html) {
+    std::string tmp = path + ".tmp.html";
+    if (!write(tmp, html)) return false;
+    const char* args[] = {"weasyprint", "-q", tmp.c_str(), path.c_str(), nullptr};
+    pid_t pid;
+    int st = -1;
+    bool ok = posix_spawnp(&pid, "weasyprint", nullptr, nullptr, const_cast<char**>(args), environ) == 0 &&
+              waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    std::remove(tmp.c_str());
+    if (!ok) std::fprintf(stderr, "vqa: cannot write %s (weasyprint 필요)\n", path.c_str());
+    return ok;
+}
+
 static std::string now() {
     std::time_t t = std::time(nullptr);
     char b[32];
@@ -45,14 +63,15 @@ static std::string now() {
 int main(int argc, char** argv) {
     const std::string started = now();
     const auto t0 = std::chrono::steady_clock::now();
-    std::string input, tmpl_name = "AMUZ_ORIGIN", out_path, html_path, model_dir;
+    std::string input, tmpl_name = "AMUZ_ORIGIN", out_path, html_path, pdf_path, model_dir;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--version") {
             std::printf("vqa %s (FFmpeg %s)\n", VQA_VERSION, av_version_info());
             return 0;
-        } else if ((a == "--template" || a == "--out" || a == "--html" || a == "--pvq") && i + 1 < argc) {
-            (a == "--template" ? tmpl_name : a == "--out" ? out_path : a == "--html" ? html_path : model_dir) = argv[++i];
+        } else if ((a == "--template" || a == "--out" || a == "--html" || a == "--pdf" || a == "--pvq") && i + 1 < argc) {
+            (a == "--template" ? tmpl_name : a == "--out" ? out_path : a == "--html" ? html_path
+                                          : a == "--pdf" ? pdf_path : model_dir) = argv[++i];
         } else if (a.rfind("--", 0) == 0 || !input.empty()) {
             return usage();
         } else {
@@ -123,9 +142,11 @@ int main(int argc, char** argv) {
     if (ts.packet_size) sections.push_back(ts.info);
     if (!pq.samples.empty()) sections.push_back(pvq_section(pq));
 
-    if (!html_path.empty()) {
+    if (!html_path.empty() || !pdf_path.empty()) {
         JobInfo job{started, now(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), &pq};
-        if (!write(html_path, to_html(input, *t, d, items, sections, job))) return 2;
+        std::string html = to_html(input, *t, d, items, sections, job);
+        if (!html_path.empty() && !write(html_path, html)) return 2;
+        if (!pdf_path.empty() && !write_pdf(pdf_path, html)) return 2;
     }
     std::string json = to_json(input, *t, d, items, sections);
     if (out_path.empty()) {

@@ -1,6 +1,6 @@
 # vqa — 파일 기반 영상 QC 엔진
 
-방송용 영상 파일(TS, M2TS, MP4/MOV, MXF, PS, HLS)을 검사해 화질·음질·컨테이너 오류를 JSON/HTML 리포트로 출력하는 CLI임.
+방송용 영상 파일(TS, M2TS, MP4/MOV, MXF, PS, HLS)을 검사해 화질·음질·컨테이너 오류를 JSON/HTML/PDF 리포트로 출력하는 CLI임.
 검사 항목 ID는 Aurora QC 템플릿 체계(101, 102, 4002.001 등)를 따름.
 
 - 언어·라이브러리: C++17, FFmpeg 9.1(LGPL 빌드, 소스 빌드), ONNX Runtime 1.22.0(CPU)
@@ -89,7 +89,7 @@ Docker 없이 빌드하려면 `Dockerfile`과 같이 FFmpeg(`/opt/ffmpeg`, pkg-c
 ## 4. 실행
 
 ```
-vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] [--html report.html] [--pvq <model_dir>]
+vqa <input> [--template AMUZ_ORIGIN|AMUZ_TRANSCODED|<file.json>] [--out report.json] [--html report.html] [--pdf report.pdf] [--pvq <model_dir>]
 vqa --version
 ```
 
@@ -99,6 +99,7 @@ vqa --version
 | `--template` | 판정 기준. 기본 `AMUZ_ORIGIN`(원본 소재), `AMUZ_TRANSCODED`(트랜스코딩본), 또는 JSON 파일 |
 | `--out` | JSON 리포트 파일. 생략 시 표준 출력 |
 | `--html` | HTML 리포트 파일 |
+| `--pdf` | PDF 리포트 파일. HTML과 같은 내용을 WeasyPrint로 변환함(`weasyprint`, `fonts-noto-cjk` 필요. 개발 이미지에 포함됨) |
 | `--pvq` | 4024 PVQ 실행, 모델 폴더(`models`) 지정. 샘플 프레임당 CPU 약 1 s가 걸려 기본은 꺼져 있음 |
 
 빌드 서버에서의 실행 예:
@@ -207,7 +208,7 @@ JSON 파일은 항상 `AMUZ_ORIGIN` 위에 덮어씀. 트랜스코딩본 기준�
 
 ### 4.4 리포트
 
-`--out`(생략 시 표준 출력)은 JSON, `--html`은 HTML로 같은 결과를 출력함. 둘 다 UTF-8임.
+`--out`(생략 시 표준 출력)은 JSON, `--html`은 HTML, `--pdf`는 PDF로 같은 결과를 출력함. JSON·HTML은 UTF-8임.
 
 #### JSON 예시
 
@@ -294,7 +295,7 @@ JSON 파일은 항상 `AMUZ_ORIGIN` 위에 덮어씀. 트랜스코딩본 기준�
 6. Analysis Details: 항목별 규칙 설명(템플릿 기준값 포함)과 검출 표(시작 시각·프레임·TCR, 지속 프레임, 종료 시각, 채널, 설명)
 7. Template Information: 적용 템플릿 값
 
-상태는 OK 초록, ERROR 빨강, N/A 회색으로 표시함. 썸네일은 출력하지 않음. 예시는 `notes/black5.html`(`--pvq` 포함), `notes/silence7.html`에 있음.
+상태는 OK 초록, ERROR 빨강, N/A 회색으로 표시함. 썸네일은 출력하지 않음. PDF는 이 HTML을 A4로 인쇄한 것이며 박스·표 행이 페이지 사이에서 잘리지 않게 함. 예시는 `notes/black5.html`·`.pdf`(`--pvq` 포함), `notes/silence7.html`·`.pdf`에 있음.
 
 ## 5. 라이선스 메모
 

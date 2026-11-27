@@ -208,7 +208,9 @@ std::string to_html(const std::string& file, const Template& t, const Detections
 
     std::string h =
         "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>VQA Job Report</title><style>"
-        "body{font-family:Tahoma,Verdana,sans-serif;font-size:13px;color:#222;max-width:920px;margin:16px auto;padding:0 8px}"
+        "body{font-family:Tahoma,Verdana,'Noto Sans CJK KR',sans-serif;font-size:13px;color:#222;max-width:920px;"
+        "margin:16px auto;padding:0 8px}@page{size:A4;margin:12mm}"
+        "@media print{body{max-width:none;margin:0;padding:0;font-size:11px}.box,tr,h3{break-inside:avoid}}"
         "p{margin:4px 0}a{color:#00c}.box{border:2px solid #222;margin:0 0 14px}"
         ".bar{color:#fff;font-weight:bold;text-align:center;padding:3px}.ok{background:#118811}.err{background:#e00}"
         ".gray{background:#666}.cols{display:flex}.cols>div{flex:1;padding:4px 8px}.cols>div+div{border-left:2px solid #222}"
