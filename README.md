@@ -40,7 +40,7 @@ src/          엔진 소스
   report.*      JSON / HTML 리포트
 tests/        자동 테스트, 합성 샘플 생성 스크립트(make_samples.cmake)
 models/       uvq1p5.onnx 와 출처·변환 기록(models/README.md)
-tools/        uvq_to_onnx.py (UVQ PyTorch → ONNX 변환, 일회용)
+tools/        uvq_to_onnx.py (UVQ PyTorch → ONNX 변환, 일회용), webui.py (테스트용 웹 UI)
 docs/         검증 현황, 구현 계획, 4001 조사, Aurora 결과 PDF
 notes/        검사 항목 정리, 제안서 근거 자료
 dev.sh        빌드 서버에서 빌드·테스트 실행
@@ -296,6 +296,20 @@ JSON 파일은 항상 `AMUZ_ORIGIN` 위에 덮어씀. 트랜스코딩본 기준�
 7. Template Information: 적용 템플릿 값
 
 상태는 OK 초록, ERROR 빨강, N/A 회색으로 표시함. 썸네일은 출력하지 않음. PDF는 이 HTML을 A4로 인쇄한 것이며 박스·표 행이 페이지 사이에서 잘리지 않게 함. 예시는 `notes/black5.html`·`.pdf`(`--pvq` 포함), `notes/silence7.html`·`.pdf`에 있음.
+
+### 4.5 테스트용 웹 UI
+
+`tools/webui.py`는 서버 폴더의 파일을 골라 vqa를 실행하고 리포트(HTML/PDF/JSON)와 실행 이력을 보여주는 웹 페이지임. Python 표준 라이브러리만 사용함. 빌드(`./dev.sh`)를 먼저 마친 뒤 아래처럼 빌드 서버 컨테이너에서 백그라운드로 띄움.
+
+```
+VQA_RUN_ARGS="-d --name vqa-webui -p 8090:8090" ./dev.sh python3 tools/webui.py
+```
+
+- 접속: `http://192.168.0.246:8090/` (내부망의 다른 PC에서도 접속됨. 8080은 서버에서 이미 사용 중)
+- 종료: `ssh 192.168.0.246 docker rm -f vqa-webui`
+- 파일 목록: `tests/samples`, `real` 아래 영상 파일. 다른 폴더는 인자로 지정함(`python3 tools/webui.py --port 8090 폴더1 폴더2`, 프로젝트 루트 기준이며 컨테이너에 마운트된 경로만 가능함).
+- 실행 결과: `build/webui_runs/<시작시각>/`에 `report.*`, `meta.json`으로 저장되며 목록 화면의 이력이 됨.
+- 실행은 요청 안에서 동기 처리되므로 끝날 때까지 페이지가 대기함. 인증이 없으므로 내부망 테스트 용도로만 사용함. 시각은 컨테이너 시간대(UTC)로 표시됨.
 
 ## 5. 라이선스 메모
 
