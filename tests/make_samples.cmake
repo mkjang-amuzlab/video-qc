@@ -106,6 +106,11 @@ sample(short_scene.ts
   -f lavfi -i color=c=blue:${V}:d=1 -f lavfi -i color=c=red:${V},trim=end_frame=5 -f lavfi -i color=c=yellow:${V}:d=1
   -f lavfi -i sine=f=1000:sample_rate=48000:d=2
   -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
+# 회색 1 s / 어두운 회색(Y 40) 5프레임 / 검정(Y 16) 1 s: 두 번째 컷은 scdet 점수 9.4로 10 미만이라 어두운 화면 기준으로만 잡힘.
+sample(short_dark.ts
+  -f lavfi -i color=c=0x808080:${V}:d=1 -f lavfi -i color=c=0x1c1c1c:${V},trim=end_frame=5 -f lavfi -i color=c=black:${V}:d=1
+  -f lavfi -i sine=f=1000:sample_rate=48000:d=2
+  -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
 sample(flash.ts
   -f lavfi -i color=c=blue:${V}:d=1 -f lavfi -i color=c=red:${V},trim=end_frame=2 -f lavfi -i color=c=blue:${V}:d=1
   -f lavfi -i sine=f=1000:sample_rate=48000:d=2

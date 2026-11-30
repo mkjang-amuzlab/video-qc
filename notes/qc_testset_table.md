@@ -13,7 +13,7 @@
 | **4002.003** 프리즈 | freeze_eof, freeze2f, still_gop, still_cut, motion | freeze_3s, freeze_0.5s | 없음 | 충분. 저비트레이트 실소재는 부족 |
 | **4012** 컬러바 | smptebars, smptehdbars, ebubars10 | colorbar_smptehd_head, colorbar_ebu_mid | 없음 | 충분 |
 | **4023** 중앙 정렬 | offcenter | offcenter_pillar, letterbox_center(정상) | 없음 | 충분 |
-| **4022** 짧은 장면 | short_scene, flash | short{2,4,8}_{0..4} 15개 | `dataset\SBD` (AutoShot, ClipShots, PlanetEarth, RAI) | 자료는 충분. **재현율 15/15**(생성 실소재), **PlanetEarth 11편에서 오검출 5건**(구 규칙 약 36건). 실제 짧은 샷 1개는 어두워 놓침 |
+| **4022** 짧은 장면 | short_scene, short_dark, flash | short{2,4,8}_{0..4} 15개 | `dataset\SBD` (AutoShot, ClipShots, PlanetEarth, RAI) | 자료는 충분. **재현율 15/15**(생성 실소재), **PlanetEarth 11편에서 실제 짧은 샷 1/1 검출, 오검출 5건**(구 규칙 약 36건) |
 | **4001.001** 매크로블로킹 | macroblock | ts_video_zero, ts_video_drop | VQEG HDTV 3(일시중지) | **부족**: 실제 전송 오류 소재 없음 |
 | **4024** 지각 화질 | test_pvq | 없음 | avt-vqdb 432개(4.13 GB, 받기 완료, `T:\mkjang\VQA\avt-vqdb`), LIVE-APV(받는 중), SVT 2022(일시중지) | 받는 중 |
 | **103** 디코딩 오류 | corrupt | ts_video_zero, ts_video_drop, 잘림 3종 | FATE 91개 | 충분 |
@@ -43,5 +43,5 @@
 - **공개 데이터 검사 결과** (상세는 vqa_dataset_survey.md 7.1)
   - FATE 91개: 크래시 0건, 102/103 판정 타당함. MOV의 4001.001 검출은 edit list와 무관함. 12개는 QR·testsrc2 합성 패턴이라 평가에서 빼고, empty_edit_5s와 clip43qt3(SVQ1 저화질)는 실제로 깨진 정검출임. 진짜 오검출은 생성 실소재 ducks_take_off의 물결 수면이었음. 블록 내부 텍스처 조건을 추가해 없앰(EXTRA 10→8).
   - EBU: 101 라우드니스 값이 규격 허용오차 안에 들어옴. vqa CLI가 WAV를 직접 받지 않음.
-  - PlanetEarth: 4022에 장면 안정성 조건을 추가함. 11편에서 오검출이 약 36건에서 5건으로 줄었음. 어두운 화면의 짧은 샷은 아직 놓침.
+  - PlanetEarth: 4022에 장면 안정성 조건을 추가함. 11편에서 오검출이 약 36건에서 5건으로 줄었음. 어두운 화면은 컷 기준을 밝기에 비례해 낮춰서 06편의 어두운 짧은 샷도 잡음(오검출 증가 없음).
   - 4022 재현율: 짧은 샷을 2/4/8프레임 끼워 넣은 생성 실소재 15개를 모두 프레임 단위로 정확히 검출함.

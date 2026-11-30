@@ -88,6 +88,9 @@ int main() {
     // 4022: 5프레임 장면 -> 1건; 같은 화면으로 돌아가는 2프레임 flash -> 없음
     auto ss = analyze(S("short_scene.ts"), O);
     assert(short_scenes(ss.cuts, ss.fps, O.short_scene_frames).size() == 1);
+    // 어두운 화면의 짧은 장면: 뒤쪽 컷 점수가 10 미만이어도 밝기 비례 기준으로 잡혀 1건
+    auto sd = analyze(S("short_dark.ts"), O);
+    assert(sd.cuts.size() == 2 && short_scenes(sd.cuts, sd.fps, O.short_scene_frames).size() == 1);
     auto fl = analyze(S("flash.ts"), O);
     assert(fl.cuts.size() == 2 && short_scenes(fl.cuts, fl.fps, O.short_scene_frames).empty());
 

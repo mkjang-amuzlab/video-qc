@@ -91,6 +91,7 @@ struct Pipe {
     std::array<uint8_t, 64> prev_thumb{};
     int prev_diff = 0, inner = 0;  // 4022: 직전 프레임의 변화량, 마지막 컷 이후 최대 변화량
     bool post_pending = false;     // 4022: 다음 프레임 변화량을 d.cuts.back().post에 채울 차례
+    bool dark_pending = false;     // 4022: d.cuts.back()이 어두운 화면 기준으로 받은 컷(다음 프레임이 안정해야 확정)
     double ysum = 0, usum = 0, vsum = 0;
     long frames = 0;
     int depth = 8;
@@ -440,14 +441,28 @@ void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     double t = f->pts * av_q2d(av_buffersink_get_time_base(p.sink)) - start;
     p.depth = desc->comp[0].depth;
     auto th = thumb(px, w, h, p);
-    const char* cut = meta(f, "lavfi.scd.time");
-    int diff = 0;  // 직전 프레임 대비 썸네일 평균 휘도 변화
-    for (int i = 0; i < 64; ++i) diff += std::abs(th[i] - p.prev_thumb[i]);
+    int diff = 0, y = 0, py = 0;  // 직전 프레임 대비 썸네일 평균 휘도 변화, 현재/직전 평균 휘도
+    for (int i = 0; i < 64; ++i) diff += std::abs(th[i] - p.prev_thumb[i]), y += th[i], py += p.prev_thumb[i];
     diff /= 64;
-    if (p.post_pending) d.cuts.back().post = diff, p.post_pending = false;
-    if (cut && p.frames) {
-        d.cuts.push_back({num(cut, start), p.prev_thumb, th, p.prev_diff, p.inner});
-        p.inner = 0, p.post_pending = true;
+    // 컷: scdet 점수 >= 10. 어두운 화면은 점수가 밝기에 비례해 작아지므로, 컷 앞뒤 중 밝은 쪽의 블랙(16) 위 평균 휘도
+    // Y가 kDarkY(limited range 43 = full range 50) 미만이면 기준을 10*Y/kDarkY(최소 kDarkMin)로 낮춤. 이렇게 받은 컷은 다음 프레임 변화가 kDarkPost 이하일
+    // 때만 확정함(노출이 따라오는 컷 직후 프레임이 또 컷으로 잡히는 것 방지).
+    // ponytail: PlanetEarth 11편 기준값. 짧은 샷 06편 29787(점수 2.9/5.5, Y 10/19)을 잡고 새 오검출 0건. full range 기준
+    // 40이면 놓치고 60이면 오검출 2건. full range(JPEG) 소스는 블랙이 0이라 조금 덜 낮춰짐.
+    constexpr double kCutScore = 10, kDarkY = 43, kDarkMin = 2.5;
+    constexpr int kDarkPost = 5;
+    const char* sc = meta(f, "lavfi.scd.score");
+    double score = sc ? std::strtod(sc, nullptr) : 0;
+    bool dark = score < kCutScore && score >= std::max(kDarkMin, kCutScore * std::min(1.0, (std::max(y, py) / 64.0 - 16) / kDarkY));
+    bool cut = p.frames && (score >= kCutScore || dark);
+    if (p.post_pending) {
+        d.cuts.back().post = diff, p.post_pending = false;
+        if (p.dark_pending && diff > kDarkPost)  // 확정 실패: 컷을 지우고 컷 프레임 변화량을 앞 장면 내부로 되돌림
+            p.inner = std::max(d.cuts.back().inner, p.prev_diff), d.cuts.pop_back();
+    }
+    if (cut) {
+        d.cuts.push_back({t, p.prev_thumb, th, p.prev_diff, p.inner});
+        p.inner = 0, p.post_pending = true, p.dark_pending = dark;
     } else if (p.frames) {
         p.inner = std::max(p.inner, diff);
     }
