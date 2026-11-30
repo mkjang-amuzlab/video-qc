@@ -1,0 +1,250 @@
+"""실제 영상 소스(Xiph SVT 1080p50 y4m)로 검사 항목별 테스트 파일과 정답 라벨을 만듦.
+
+사용법: python tools/make_real_samples.py <y4m 폴더> <출력 폴더>
+- ffmpeg가 PATH에 있어야 함.
+- 출력: 방송형 1080i25 H.264/MP2 TS(CBR 16 Mbps) 위주 + labels.json(파일별 기대 검출 항목·구간).
+- tests/make_samples.cmake(합성 패턴)와 달리 실제 영상 위에 손상을 넣는 것이 목적임.
+"""
+import json
+import os
+import subprocess
+import sys
+
+SRC_DIR, OUT = sys.argv[1], sys.argv[2]
+SOURCES = sorted(f for f in os.listdir(SRC_DIR) if f.endswith(".y4m"))
+DUR = 10  # 소스 길이(500프레임 @ 50p)
+
+VIDEO = ["-c:v", "libx264", "-preset", "fast", "-b:v", "12M", "-maxrate", "12M", "-bufsize", "6M",
+         "-flags", "+ildct+ilme", "-top", "1", "-g", "12", "-bf", "2", "-pix_fmt", "yuv420p"]
+INTERLACE = "tinterlace=interleave_top,fieldorder=tff"  # 50p → 1080i25
+TS = ["-c:a", "mp2", "-b:a", "192k", "-f", "mpegts", "-muxrate", "16M"]
+# 핑크 노이즈 약 -20 dBFS 스테레오. 실제 소재처럼 무음이 아닌 배경음 역할.
+NOISE = ["-f", "lavfi", "-i", f"anoisesrc=color=pink:amplitude=0.1:sample_rate=48000:duration={DUR},"
+         "pan=stereo|c0=c0|c1=c0"]
+
+labels = []
+
+
+def ffmpeg(*args):
+    subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args], check=True)
+
+
+def make(name, src, vf="", af="", expect=(), extra_in=(), fc=None, out_fmt=TS, note=""):
+    """src 영상 + 핑크 노이즈로 name을 만들고 라벨을 기록함."""
+    dst = os.path.join(OUT, name)
+    if not os.path.exists(dst):
+        args = ["-i", os.path.join(SRC_DIR, src), *extra_in, *NOISE]
+        if fc:  # 입력이 여러 개라 filter_complex가 필요한 경우. 출력 라벨은 [v].
+            args += ["-filter_complex", f"{fc},{INTERLACE}[v]", "-map", "[v]"]
+        else:
+            args += ["-vf", ",".join(x for x in (vf, INTERLACE) if x), "-map", "0:v"]
+        args += ["-map", f"{1 + extra_in.count('-i')}:a"]  # 노이즈 입력은 맨 뒤
+        if af:
+            args += ["-af", af]
+        tmp = os.path.join(OUT, "_tmp_" + name)  # 실패 시 반쯤 쓴 파일이 남아 다음 실행에서 건너뛰지 않도록
+        ffmpeg(*args, *VIDEO, *out_fmt, tmp)
+        os.replace(tmp, dst)
+    labels.append({"file": name, "source": src, "expect": list(expect), "note": note})
+    return dst
+
+
+def e(item, start=None, end=None, **kw):
+    return {"item": item, "start": start, "end": end, **kw}
+
+
+# ---------- TS 패킷 조작 ----------
+PKT = 188
+NULL = bytes([0x47, 0x1F, 0xFF, 0x10]) + b"\xff" * 184
+VPID, PMT_PID = 0x100, 0x1000  # ffmpeg mpegts 기본값
+
+
+def pid(p):
+    return ((p[1] & 0x1F) << 8) | p[2]
+
+
+def ts_edit(src, name, fn, expect, note):
+    """src TS를 패킷 리스트로 읽어 fn(pkts)로 고친 뒤 저장. 위치는 CBR이라 바이트 비율 ≈ 시간 비율."""
+    dst = os.path.join(OUT, name)
+    if not os.path.exists(dst):
+        data = open(src, "rb").read()
+        pkts = [bytearray(data[i:i + PKT]) for i in range(0, len(data) - PKT + 1, PKT)]
+        fn(pkts)
+        open(dst, "wb").write(b"".join(pkts))
+    labels.append({"file": name, "source": os.path.basename(src), "expect": expect, "note": note})
+
+
+def span(pkts, t0, t1):
+    n = len(pkts)
+    return range(int(n * t0 / DUR), int(n * t1 / DUR))
+
+
+def replace_pid_with_null(target, t0, t1):
+    def fn(pkts):
+        for i in span(pkts, t0, t1):
+            if pid(pkts[i]) == target:
+                pkts[i][:] = NULL
+    return fn
+
+
+APID = 0x101  # 오디오(ffmpeg 기본값)
+
+
+def get33(b, o):
+    return ((b[o] >> 1) & 7) << 30 | b[o + 1] << 22 | (b[o + 2] >> 1) << 15 | b[o + 3] << 7 | b[o + 4] >> 1
+
+
+def set33(b, o, v):
+    v &= (1 << 33) - 1
+    b[o:o + 5] = bytes([(b[o] & 0xF0) | ((v >> 29) & 0x0E) | 1, (v >> 22) & 0xFF, ((v >> 14) & 0xFE) | 1,
+                        (v >> 7) & 0xFF, ((v << 1) & 0xFE) | 1])
+
+
+def video_pes(pkts, t0, t1):
+    """t0~t1 구간 비디오 PES 헤더: (패킷, PES 시작 오프셋, PTS+DTS 여부). PTS는 +9, DTS는 +14."""
+    for i in span(pkts, t0, t1):
+        p = pkts[i]
+        if pid(p) != VPID or not p[1] & 0x40:
+            continue
+        o = 4 + (1 + p[4] if p[3] & 0x20 else 0)
+        if p[o:o + 3] == b"\0\0\1":
+            yield p, o, p[o + 7] >> 6 == 3
+
+
+def pts_jump(pkts):
+    """5 s 이후 비디오 PTS/DTS를 1 s 뒤로 밂: PTS 간격 1 s > 0.7 s."""
+    for p, o, dts in video_pes(pkts, 5, DUR):
+        set33(p, o + 9, get33(p, o + 9) + 90000)
+        if dts:
+            set33(p, o + 14, get33(p, o + 14) + 90000)
+
+
+def dts_after_pts(pkts):
+    p, o = next((p, o) for p, o, dts in video_pes(pkts, 5, DUR) if dts)
+    set33(p, o + 9, get33(p, o + 14) - 900)  # PTS를 DTS보다 10 ms 앞으로
+
+
+def dts_back(pkts):
+    p, o = next((p, o) for p, o, dts in video_pes(pkts, 5, DUR) if dts)
+    set33(p, o + 14, get33(p, o + 14) - 45000)  # DTS를 0.5 s 당김: 직전 PES보다 감소
+
+
+def cc_errors(pkts):
+    vids = [i for i in span(pkts, 3, 7) if pid(pkts[i]) == VPID]
+    for i in vids[:: max(1, len(vids) // 5)][:5]:  # 5군데 CC를 2씩 건너뜀
+        pkts[i][3] = (pkts[i][3] & 0xF0) | ((pkts[i][3] + 2) & 0x0F)
+
+
+def sync_errors(pkts):
+    for i in list(span(pkts, 5, 6))[:10]:
+        pkts[i][0] = 0x00
+
+
+def video_zero(pkts):
+    """비디오 패킷 150개의 payload를 0으로 채움 → 디코딩 오류·매크로블로킹."""
+    n = 0
+    for i in span(pkts, 5, 7):
+        p = pkts[i]
+        if pid(p) != VPID or n >= 150:
+            continue
+        off = 4 + (1 + p[4] if p[3] & 0x20 else 0)
+        p[off:] = bytes(PKT - off)
+        n += 1
+
+
+def video_drop(pkts):
+    """비디오 패킷 300개를 null로 바꿈(CC 불연속 + 화면 손상)."""
+    n = 0
+    for i in span(pkts, 5, 7):
+        if pid(pkts[i]) == VPID and n < 300:
+            pkts[i][:] = NULL
+            n += 1
+
+
+def truncate(src, name, ratio, expect, note):
+    dst = os.path.join(OUT, name)
+    if not os.path.exists(dst):
+        data = open(src, "rb").read()
+        open(dst, "wb").write(data[: int(len(data) * ratio) + 77])  # +77: 패킷/박스 경계 중간에서 끊음
+    labels.append({"file": name, "source": os.path.basename(src), "expect": expect, "note": note})
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    s = (SOURCES * 5)[:5]  # 소스가 5개 미만이면 돌려 씀
+
+    # 정상 소재: 모든 항목에서 검출이 없어야 함(오검출 확인용).
+    clean = [make(f"clean_{os.path.splitext(f)[0]}.ts", f, note="정상. 어떤 항목도 검출되면 안 됨") for f in SOURCES]
+    clean = (clean * 3)[:3]
+    make("clean_mpeg2.ts", s[0], note="정상 MPEG-2 버전",
+         out_fmt=["-c:v", "mpeg2video", "-b:v", "15M", "-maxrate", "15M", "-bufsize", "3M", *TS[0:]])
+
+    # 4002.001 블랙
+    make("black_2s.ts", s[1], vf="drawbox=c=black:t=fill:enable='between(t,4,6)'",
+         expect=[e("4002.001", 4, 6)])
+    make("black_near_y16.ts", s[2], vf="drawbox=c=0x101010:t=fill:enable='between(t,4,6)'",
+         expect=[e("4002.001", 4, 6, borderline=True)], note="Y≈16 근처 near-black. 임계값 경계 확인용")
+    make("black_with_silence.ts", s[3], vf="drawbox=c=black:t=fill:enable='between(t,4,6)'",
+         af="volume=0:enable='between(t,4,6)'",
+         expect=[e("4002.001", 4, 6), e("6002", 4, 6)], note="블랙+무음 동반 옵션 확인")
+
+    # 4002.003 프리즈 (200번 프레임을 3초간 반복). 판정 기준은 AMUZ_TRANSCODED(블랙 0.2 s, 프리즈 2 s, 무음 1 s)
+    make("freeze_3s.ts", s[4], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=349:replace=200",
+         expect=[e("4002.003", 4, 7)])
+    make("freeze_0.5s.ts", s[0], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=224:replace=200",
+         expect=[e("4002.003", 4, 4.5, borderline=True)], note="짧은 프리즈. 최소 길이 기준 확인용")
+
+    # 4012 컬러바 (시작 3초 슬레이트)
+    make("colorbar_smptehd_head.ts", s[1], extra_in=["-f", "lavfi", "-i", f"smptehdbars=s=1920x1080:r=50:d={DUR}"],
+         fc="[0:v][1:v]overlay=enable='lt(t,3)'", expect=[e("4012", 0, 3)])
+    make("colorbar_ebu_mid.ts", s[2],
+         extra_in=["-f", "lavfi", "-i", f"pal75bars=s=1920x1080:r=50:d={DUR}"],
+         fc="[0:v][1:v]overlay=enable='between(t,4,6)'", expect=[e("4012", 4, 6)])
+
+    # 4023 중앙 정렬
+    make("offcenter_pillar.ts", s[3], vf="scale=1440:1080,pad=1920:1080:120:0:black",
+         expect=[e("4023", 0, DUR)], note="좌 120px / 우 360px")
+    make("letterbox_center.ts", s[4], vf="scale=1920:800,pad=1920:1080:0:140:black",
+         note="상하 대칭 레터박스. 4023 검출되면 안 됨")
+
+    # 6002 무음 / 6001 클리핑
+    make("silence_3s.ts", s[0], af="volume=0:enable='between(t,3,6)'", expect=[e("6002", 3, 6)])
+    make("silence_left_3s.ts", s[1], af="channelsplit[l][r];[l]volume=0:enable='between(t,3,6)'[l2];[l2][r]amerge",
+         expect=[e("6002", 3, 6, channel=1)], note="왼쪽 채널만 무음")
+    make("clip_pcm.mov", s[2], af="volume=30:enable='between(t,5,5.5)'",
+         expect=[e("6001", 5, 5.5)], note="PCM 오디오라 클리핑 평탄부가 그대로 남음",
+         out_fmt=["-c:a", "pcm_s16le", "-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"])
+
+    # TS 손상(300.x / 103 / 4001) — clean_* TS를 패킷 단위로 고침
+    base = clean[0]
+    ts_edit(base, "ts_cc_error.ts", cc_errors, [e("300.1.4", 3, 7)], "비디오 PID CC 5회 불연속")
+    ts_edit(base, "ts_pat_gap.ts", replace_pid_with_null(0, 4, 6), [e("300.1.3", 4, 6)], "PAT 2초 누락(null로 대체)")
+    ts_edit(base, "ts_pmt_gap.ts", replace_pid_with_null(PMT_PID, 4, 6), [e("300.1.5", 4, 6)], "PMT 2초 누락")
+    ts_edit(base, "ts_sync_error.ts", sync_errors, [e("300.1.2", 5, 6)], "sync byte 10개 손상")
+    ts_edit(clean[1], "ts_video_zero.ts", video_zero, [e("103", 5, 7), e("4001.001", 5, 7)], "비디오 payload 150패킷 0으로")
+    ts_edit(clean[2], "ts_video_drop.ts", video_drop,
+            [e("300.1.4", 5, 7), e("103", 5, 7), e("4001.001", 5, 7)], "비디오 300패킷 유실")
+    ts_edit(base, "ts_pid_gap.ts", replace_pid_with_null(APID, 2, 8), [e("300.1.6", 2, 8), e("300.2.5", 2, 8)],
+            "오디오 PID 6초 누락(그동안 오디오 PTS도 끊겨 300.2.5 동반)")
+    ts_edit(base, "ts_late_start.ts", replace_pid_with_null(APID, 0, 2), [e("300.3.3", 0, 2)],
+            "오디오가 PMT 선언 후 2초 뒤에 시작")
+    ts_edit(base, "ts_pts_gap.ts", pts_jump, [e("300.2.5", 5, 5)], "5초 이후 비디오 PTS/DTS +1초")
+    ts_edit(base, "ts_dts_after_pts.ts", dts_after_pts, [e("300.3.1", 5, 5)], "비디오 PES 1개 PTS < DTS")
+    ts_edit(base, "ts_dts_back.ts", dts_back, [e("300.3.2", 5, 5)], "비디오 PES 1개 DTS 0.5초 감소")
+
+    # 102-D 잘림
+    truncate(base, "trunc_ts_70.ts", 0.7, [e("102-D", note="TS 잘림"), e("102")], "70% 지점에서 패킷 중간 절단")
+    mp4 = make("_full.mp4", s[3], out_fmt=["-c:a", "aac", "-b:a", "192k"])
+    labels.pop()
+    truncate(mp4, "trunc_mp4_nomoov.mp4", 0.8, [e("102-D", note="moov 누락"), e("102")], "faststart 없이 만든 MP4를 80%에서 절단")
+    mxf = make("_full.mxf", s[4], out_fmt=["-c:v", "mpeg2video", "-b:v", "30M", "-maxrate", "30M", "-bufsize", "6M",
+                                       "-c:a", "pcm_s16le", "-f", "mxf"])
+    labels.pop()
+    truncate(mxf, "trunc_mxf_80.mxf", 0.8, [e("102-D", note="MXF 잘림(D31)"), e("102")], "MXF 80% 절단")
+
+    with open(os.path.join(OUT, "labels.json"), "w", encoding="utf-8") as f:
+        json.dump(labels, f, ensure_ascii=False, indent=2)
+    print(f"{len(labels)} files → {OUT}")
+
+
+if __name__ == "__main__":
+    main()

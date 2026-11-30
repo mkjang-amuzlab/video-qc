@@ -30,6 +30,25 @@ static Bytes without_pid(const Bytes& b, int p) {
         if (pid(b, i) != p) out.insert(out.end(), b.begin() + i * 188, b.begin() + (i + 1) * 188);
     return out;
 }
+// pid의 PES 시작 위치(PUSI 패킷의 payload 시작)들. PTS는 +9, DTS는 +14 바이트.
+static std::vector<size_t> pes_offsets(const Bytes& b, int p) {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < b.size() / 188; ++i) {
+        const uint8_t* q = &b[i * 188];
+        if (pid(b, i) != p || !(q[1] & 0x40)) continue;
+        size_t off = i * 188 + 4 + ((q[3] & 0x20) ? 1 + q[4] : 0);
+        if (off + 19 <= (i + 1) * 188 && !b[off] && !b[off + 1] && b[off + 2] == 1) out.push_back(off);
+    }
+    return out;
+}
+static uint64_t get33(const uint8_t* q) {
+    return uint64_t(q[0] >> 1 & 7) << 30 | uint64_t(q[1]) << 22 | uint64_t(q[2] >> 1) << 15 | q[3] << 7 | q[4] >> 1;
+}
+static void set33(uint8_t* q, uint64_t v) {
+    q[0] = (q[0] & 0xF0) | (v >> 29 & 0x0E) | 1, q[1] = v >> 22, q[2] = (v >> 14 & 0xFE) | 1, q[3] = v >> 7,
+    q[4] = (v << 1 & 0xFE) | 1;
+}
+static bool has_dts(const Bytes& b, size_t off) { return b[off + 7] >> 6 == 3; }
 static const ItemResult& item(const TsResult& r, const std::string& id) {
     for (const auto& it : r.items)
         if (it.id == id) return it;
@@ -108,6 +127,46 @@ int main() {
 
     auto nopat_ts = ts_check(save("nopat.ts", without_pid(ts, 0)));
     assert(!nopat_ts.pat && count(nopat_ts, "300.1.3") == 1);
+
+    // ---- 300.1.6 PID, 300.2.5 PTS, 300.3.x (오디오 PID 0x101, 10 s 파일) ----
+    const size_t n = ts.size() / 188;
+    auto drop_audio = [&](size_t from, size_t to) {
+        Bytes out;
+        for (size_t i = 0; i < n; ++i)
+            if (pid(ts, i) != 0x101 || i < from || i >= to) out.insert(out.end(), ts.begin() + i * 188, ts.begin() + (i + 1) * 188);
+        return out;
+    };
+    assert(count(ts_check(save("noaudio.ts", without_pid(ts, 0x101))), "300.1.6") == 1);  // PMT에만 있고 패킷 없음
+    assert(count(ts_check(save("audiogap.ts", drop_audio(n / 5, n * 4 / 5))), "300.1.6") == 1);  // 6 s 공백
+    auto late = ts_check(save("latestart.ts", drop_audio(0, n / 5)));  // 오디오가 PMT 후 2 s에 시작
+    dump("latestart", late);
+    assert(count(late, "300.3.3") == 1 && count(late, "300.1.6") == 0);
+
+    Bytes ptsgap = ts;  // 파일 중간 이후 비디오 PTS/DTS를 1 s 뒤로: PTS 간격 1 s > 0.7 s
+    for (size_t off : pes_offsets(ptsgap, 0x100))
+        if (off > ptsgap.size() / 2) {
+            set33(&ptsgap[off + 9], get33(&ptsgap[off + 9]) + 90000);
+            if (has_dts(ptsgap, off)) set33(&ptsgap[off + 14], get33(&ptsgap[off + 14]) + 90000);
+        }
+    assert(count(ts_check(save("ptsgap.ts", ptsgap)), "300.2.5") == 1);
+
+    Bytes bf = load(S("bframes.ts"));
+    auto bfc = ts_check(S("bframes.ts"));
+    dump("bframes", bfc);
+    for (const auto& it : bfc.items) assert(it.instances.empty());
+    std::vector<size_t> both;
+    for (size_t off : pes_offsets(bf, 0x100))
+        if (has_dts(bf, off)) both.push_back(off);
+    assert(both.size() > 4);
+    size_t k = both[both.size() / 2];
+    Bytes dap = bf;  // PTS를 DTS보다 10 ms 앞으로
+    set33(&dap[k + 9], get33(&dap[k + 14]) - 900);
+    assert(count(ts_check(save("dts_after_pts.ts", dap)), "300.3.1") == 1);
+    Bytes dec = bf;  // DTS를 0.5 s 뒤로 당김: 직전 PES보다 감소
+    set33(&dec[k + 14], get33(&dec[k + 14]) - 45000);
+    auto dc = ts_check(save("dts_decrease.ts", dec));
+    dump("dts_decrease", dc);
+    assert(count(dc, "300.3.2") == 1 && count(dc, "300.3.1") == 0);
 
     // ---- 102 / 102-D ----
     auto pc = probe(S("motion.ts"));

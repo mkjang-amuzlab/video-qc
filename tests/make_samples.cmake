@@ -121,6 +121,8 @@ sample(clip.wav
 set(TONE3 -f lavfi -i sine=f=1000:sample_rate=48000:d=3)
 sample(pcr200.ts -f lavfi -i testsrc=${V}:d=3 ${TONE3} ${ENC} -pcr_period 200)
 sample(pat1s.ts -f lavfi -i testsrc=${V}:d=4 -f lavfi -i sine=f=1000:sample_rate=48000:d=4 ${ENC} -g 300 -pat_period 1)
+# B-frame이 있어 비디오 PES에 PTS+DTS가 모두 들어감(300.3.1/300.3.2 조작용).
+sample(bframes.ts -f lavfi -i testsrc=${V}:d=3 -an -c:v mpeg2video -bf 2 -b:v 2M -f mpegts)
 sample(cbr.ts -f lavfi -i testsrc=${V}:d=3 ${TONE3} ${ENC} -b:v 500k -muxrate 2000000)
 sample(clean.mp4 -f lavfi -i testsrc=${V}:d=3 ${TONE3}
   -c:v libopenh264 -b:v 1M -pix_fmt yuv420p -c:a aac -ac 2 -movflags +faststart -f mp4)
