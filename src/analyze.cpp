@@ -89,6 +89,8 @@ struct Pipe {
     //  frames: 처리한 프레임 수, depth: 루마 비트 심도.
     // 비디오
     std::array<uint8_t, 64> prev_thumb{};
+    int prev_diff = 0, inner = 0;  // 4022: 직전 프레임의 변화량, 마지막 컷 이후 최대 변화량
+    bool post_pending = false;     // 4022: 다음 프레임 변화량을 d.cuts.back().post에 채울 차례
     double ysum = 0, usum = 0, vsum = 0;
     long frames = 0;
     int depth = 8;
@@ -425,7 +427,17 @@ void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     p.depth = desc->comp[0].depth;
     auto th = thumb(px, w, h, p);
     const char* cut = meta(f, "lavfi.scd.time");
-    if (cut && p.frames) d.cuts.push_back({num(cut, start), p.prev_thumb, th});
+    int diff = 0;  // 직전 프레임 대비 썸네일 평균 휘도 변화
+    for (int i = 0; i < 64; ++i) diff += std::abs(th[i] - p.prev_thumb[i]);
+    diff /= 64;
+    if (p.post_pending) d.cuts.back().post = diff, p.post_pending = false;
+    if (cut && p.frames) {
+        d.cuts.push_back({num(cut, start), p.prev_thumb, th, p.prev_diff, p.inner});
+        p.inner = 0, p.post_pending = true;
+    } else if (p.frames) {
+        p.inner = std::max(p.inner, diff);
+    }
+    p.prev_diff = diff;
     p.prev_thumb = th;
     ++p.frames;
 

@@ -23,7 +23,9 @@ struct Interval { double start; double end; int channel = -1; };
 // t 시점의 장면 컷, 컷 직전 프레임과 컷 프레임의 8x8 루마 썸네일 포함.
 // t는 컷 시각(초). before = 컷 직전 프레임, at = 컷 프레임의 8x8 휘도 썸네일(각 64바이트).
 // short_scenes()가 "짧은 샷 뒤에 원래 화면으로 돌아오는 플래시"를 걸러낼 때 비교에 쓴다.
-struct Cut { double t; std::array<uint8_t, 64> before, at; };
+// pre/inner/post: 썸네일의 프레임 간 평균 휘도 변화(0..255). pre = 컷 직전 프레임(전 프레임 대비),
+// inner = 직전 컷과 이 컷 사이 프레임들의 최댓값, post = 컷 다음 프레임.
+struct Cut { double t; std::array<uint8_t, 64> before, at; int pre = 0, inner = 0, post = 0; };
 
 // 오디오 클리핑 구간(6001). start/end는 초(end가 kOpen일 수 있음), channel은 오디오 채널.
 // same_value: 동일 값 연속(클리핑 의심), over_one: 정규화 풀스케일(1.0) 초과.

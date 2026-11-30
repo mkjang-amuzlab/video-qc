@@ -38,6 +38,10 @@ std::vector<Instance> short_scenes(const std::vector<Cut>& cuts, double fps, int
         int diff = 0;  // flash: 짧은 샷 뒤의 화면이 그 앞의 화면과 같음
         for (size_t i = 0; i < a.before.size(); ++i) diff += std::abs(int(a.before[i]) - int(b.at[i]));
         if (diff <= 10 * int(a.before.size())) continue;
+        // 움직임·조명 변화 제외: 앞 장면 끝(a.pre), 짧은 샷 내부(b.inner), 뒤 장면 시작(b.post)이 모두
+        // 안정적이어야 함. 빠른 움직임·번개 등은 컷이 몰려 나오지만 이 구간들의 프레임 변화가 큼.
+        // ponytail: PlanetEarth 11편 기준 임계값 12. 어두운 화면의 짧은 샷은 scdet 단계에서 놓침.
+        if (std::max({a.pre, b.inner, b.post}) > 12) continue;
         out.push_back({a.t, b.t, -1, -1, std::to_string(frames) + " frames"});
     }
     return out;

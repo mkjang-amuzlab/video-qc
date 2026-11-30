@@ -54,6 +54,14 @@ int main() {
     c3.at.fill(150);
     assert(short_scenes({c1, c2}, 30, 8).size() == 1);
     assert(short_scenes({c1, c3}, 30, 8).empty());
+    c2.inner = 13;  // 짧은 샷 내부가 계속 바뀜(움직임): 제외
+    assert(short_scenes({c1, c2}, 30, 8).empty());
+    c2.inner = 12, c1.pre = 13;  // 앞 장면 끝이 불안정: 제외
+    assert(short_scenes({c1, c2}, 30, 8).empty());
+    c1.pre = 0, c2.post = 13;  // 뒤 장면 시작이 불안정: 제외
+    assert(short_scenes({c1, c2}, 30, 8).empty());
+    c2.post = 12;
+    assert(short_scenes({c1, c2}, 30, 8).size() == 1);
     c2.at.fill(32);  // (거의) blue로 복귀: flash
     assert(short_scenes({c1, c2}, 30, 8).empty());
 
