@@ -13,12 +13,12 @@
 | **4002.003** 프리즈 | freeze_eof, freeze2f, still_gop, still_cut, motion | freeze_3s, freeze_0.5s | 없음 | 충분. 저비트레이트 실소재는 부족 |
 | **4012** 컬러바 | smptebars, smptehdbars, ebubars10 | colorbar_smptehd_head, colorbar_ebu_mid | 없음 | 충분 |
 | **4023** 중앙 정렬 | offcenter | offcenter_pillar, letterbox_center(정상) | 없음 | 충분 |
-| **4022** 짧은 장면 | short_scene, flash | 없음 | `dataset\SBD` (AutoShot, ClipShots, PlanetEarth, RAI) | 충분 |
+| **4022** 짧은 장면 | short_scene, flash | 없음 | `dataset\SBD` (AutoShot, ClipShots, PlanetEarth, RAI) | 자료는 충분. **개선 후 PlanetEarth 11편에서 오검출 5건**(구 규칙 약 36건). 실제 짧은 샷 1개는 어두워 놓침 |
 | **4001.001** 매크로블로킹 | macroblock | ts_video_zero, ts_video_drop | VQEG HDTV 3(일시중지) | **부족**: 실제 전송 오류 소재 없음 |
-| **4024** 지각 화질 | test_pvq | 없음 | avt-vqdb 432개(받는 중), LIVE-APV(받는 중), SVT 2022(일시중지) | 받는 중 |
+| **4024** 지각 화질 | test_pvq | 없음 | avt-vqdb 432개(4.13 GB, 받기 완료, `T:\mkjang\VQA\avt-vqdb`), LIVE-APV(받는 중), SVT 2022(일시중지) | 받는 중 |
 | **103** 디코딩 오류 | corrupt | ts_video_zero, ts_video_drop, 잘림 3종 | FATE 91개 | 충분 |
 | **102 / 102-D** 컨테이너 | clean.mp4/mxf/mpg | trunc_ts_70, trunc_mp4_nomoov, trunc_mxf_80 | FATE 91개 | 충분 |
-| **101** 요약·라우드니스 | black5 (gop·loudness 행) | 전체 | EBU loudness test set v05 | 정확도 비교 실행 전 |
+| **101** 요약·라우드니스 | black5 (gop·loudness 행) | 전체 | EBU loudness test set v05 | 통과: I·LRA·True Peak 모두 Tech 3341/3342 허용오차 안 |
 | **6001** 클리핑 | clip.wav | clip_pcm | EBU 세트(True Peak) | 충분 |
 | **6002** 무음 | silence7, silence_left, silence_eof, two_audio, layout_change | silence_3s, silence_left_3s, black_with_silence | 없음 | 충분 |
 | **300.1.1** TS sync loss | test_container | 없음 | 없음 | 생성 실소재 없음 |
@@ -37,6 +37,10 @@
 **정리**
 - **실제 자료가 부족함**: 4001은 실제 전송 오류로 깨진 소재가 없음. VQEG HDTV 3을 다시 받거나, Aurora 리포트가 있는 내부 파일을 써야 함.
 - **생성 실소재가 없음**: 300.1.1, 300.2.1~300.2.4는 단위 테스트만 있음.
-- **받는 중**: 4024용 avt-vqdb, LIVE-APV STREAM3.
+- **받는 중**: LIVE-APV STREAM3. 4024용 avt-vqdb는 432개를 모두 받았고 평가는 보류 중임.
 - **가장 확실한 정답 자료**: Aurora 리포트가 붙은 내부 방송·광고 파일. 현재 PDF 2건뿐임.
 - **생성 실소재 검증 결과**: `check_labels.py` 기준 MISS 2건(ts_video_zero의 103, ts_video_drop의 4001.001), 경계값 샘플 2건은 집계 제외.
+- **공개 데이터 검사 결과** (상세는 vqa_dataset_survey.md 7.1)
+  - FATE 91개: 크래시 0건, 102/103 판정 타당함. edit list가 있는 MOV 14개에서 4001.001 오검출 의심.
+  - EBU: 101 라우드니스 값이 규격 허용오차 안에 들어옴. vqa CLI가 WAV를 직접 받지 않음.
+  - PlanetEarth: 4022에 장면 안정성 조건을 추가함. 11편에서 오검출이 약 36건에서 5건으로 줄었음. 어두운 화면의 짧은 샷은 아직 놓침.
