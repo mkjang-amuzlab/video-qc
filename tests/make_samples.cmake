@@ -47,6 +47,15 @@ sample(freeze2f.ts
   -f lavfi -i testsrc=${V}:d=3,loop=loop=1:size=1:start=30
   -f lavfi -i sine=f=1000:sample_rate=48000:d=3 -map 0:v -map 1:a ${ENC})
 
+# 정지 노이즈 화면 4 s, GOP 12: I-frame마다 차이가 튀어 freezedetect 구간이 ~0.4 s마다 끊김 -> 하나로 이어져야 함.
+sample(still_gop.ts -f lavfi -i color=gray:${V}:d=4,noise=alls=40 -an -g 12 ${ENC})
+# 서로 다른 정지 화면 1.5 s씩, 사이에 컷(scdet 검출): 합치면 안 됨.
+# (밝기가 같은 노이즈끼리는 scdet 점수가 기준 10 미만이라 컷으로 안 잡히므로 밝기를 다르게 함)
+sample(still_cut.ts
+  -f lavfi -i color=gray:${V}:d=1.5,noise=alls=40:all_seed=1
+  -f lavfi -i color=0x404040:${V}:d=1.5,noise=alls=40:all_seed=2
+  -filter_complex [0:v][1:v]concat=n=2:v=1:a=0[v] -map [v] -an -g 12 ${ENC})
+
 sample(video_only.ts -f lavfi -i testsrc=${V}:d=3 -an ${ENC})
 
 # 오디오: -20 dBFS 1 kHz 사인파, 명시된 구간은 디지털 무음 (aevalsrc, 채널당 표현식 1개).
@@ -90,6 +99,7 @@ set(SINE5 -f lavfi -i sine=f=1000:sample_rate=48000:d=5)
 sample(smptebars.ts
   -f lavfi -i testsrc=${V}:d=2 -f lavfi -i smptebars=${V}:d=1 -f lavfi -i testsrc=${V}:d=2 ${SINE5}
   -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
+sample(smptehdbars.ts -f lavfi -i smptehdbars=s=640x360:r=25:d=1 ${ENC})  # RP 219: 바가 가운데 3/4
 sample(ebubars10.mov -f lavfi -i pal75bars=s=320x240:r=25:d=1 -c:v prores_ks -pix_fmt yuv422p10le)
 # blue 1 s / red 5프레임 / yellow 1 s (green은 red와 luma가 같아 scdet이 놓침): 짧은 장면. blue / red 2프레임 / blue: flash.
 sample(short_scene.ts

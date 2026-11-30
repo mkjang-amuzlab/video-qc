@@ -34,6 +34,11 @@ int main() {
     auto f2 = analyze(S("freeze2f.ts"), T);
     assert(f2.freeze.size() == 1 && judge(f2.freeze, T.freeze_s, f2.duration).empty());
 
+    auto sg = analyze(S("still_gop.ts"), T);
+    assert(judge(sg.freeze, T.freeze_s, sg.duration).size() == 1);
+    auto sc = analyze(S("still_cut.ts"), T);
+    assert(sc.freeze.size() >= 2 && judge(sc.freeze, T.freeze_s, sc.duration).empty());
+
     auto f = analyze(S("freeze_eof.ts"), O);
     auto fi = judge(f.freeze, O.freeze_s, f.duration);
     assert(fi.size() == 1 && near(fi[0].start, 2.0) && near(fi[0].end, f.duration));
@@ -77,6 +82,7 @@ int main() {
     auto cb = analyze(S("smptebars.ts"), O);
     assert(cb.colorbar.size() == 1 && near(cb.colorbar[0].start, 2.0) && near(cb.colorbar[0].end, 3.0));
     assert(analyze(S("ebubars10.mov"), O).colorbar.size() == 1);
+    assert(analyze(S("smptehdbars.ts"), O).colorbar.size() == 1);
     assert(m.colorbar.empty() && m.clips.empty() && m.decode_errors.empty());
 
     // 4022: 5프레임 장면 -> 1건; 같은 화면으로 돌아가는 2프레임 flash -> 없음

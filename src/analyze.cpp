@@ -281,16 +281,19 @@ std::array<uint8_t, 64> thumb(const Pix& px, int w, int h, Pipe& p) {
 //     (부호 0인 막대는 |색차| < 8, 아닌 막대는 부호 방향으로 > 4)
 //  4) 8막대(EBU)는 마지막 막대가 7번째보다 루마가 4 이상 낮음(검정)
 // 값은 8비트 환산 기준이며 모두 경험적 허용치다.
+// 막대 영역: SD SMPTE·EBU는 전체 폭, SMPTE RP 219 HD 바는 양옆 1/8이 회색 사이드 바라 가운데 3/4만 씀.
 // 4012: 높이 20 %, 50 % 위치의 행들에 걸친 SMPTE(7 bars) 또는 EBU(8 bars) 컬러바.
 bool colorbar(const Pix& px, int w, int h) {
     static const int cb[7] = {0, -1, 1, -1, 1, -1, 1}, cr[7] = {0, 1, -1, -1, 1, 1, -1};
-    for (int n : {7, 8}) {
+    static const struct { int n, l, r; } kLayouts[] = {{7, 0, 8}, {7, 1, 7}, {8, 0, 8}};  // l, r: 폭의 1/8 단위
+    for (auto [n, l, r8] : kLayouts) {
+        int L = w * l / 8, W = w * (r8 - l) / 8;
         double mean[2][8][3];
         bool ok = true;
         for (int r = 0; r < 2 && ok; ++r) {
             int y = h * (r ? 50 : 20) / 100;
             for (int b = 0; b < n && ok; ++b) {
-                int x0 = b * w / n, x1 = (b + 1) * w / n, m = (x1 - x0) / 5, step = std::max(1, (x1 - x0) / 16);
+                int x0 = L + b * W / n, x1 = L + (b + 1) * W / n, m = (x1 - x0) / 5, step = std::max(1, (x1 - x0) / 16);
                 int lo = 255, hi = 0, cnt = 0;
                 double s[3] = {};
                 for (int x = x0 + m; x < x1 - m; x += step, ++cnt)
@@ -499,6 +502,16 @@ void collect(Pipe& p, const AVFrame* f, double start, Detections& d) {
         p.freeze_open.reset();
     } else if (fs && !fe && !p.freeze_open) {
         p.freeze_open = num(fs, start);
+        // 인코딩된 정지 화면은 GOP마다 I-frame이 다시 코딩되며 1~몇 프레임만 차이가 -40dB 근처로 튀어 구간이 끊긴다
+        // (실측: 1080i25 16 Mbps에서 0.48 s마다 끊김, 간격 0~0.2 s). 직전 구간과 kFreezeGapS 이내이고 그 사이에
+        // 장면 컷(scdet)이 없으면 이어 붙인다. 컷이 있으면 서로 다른 정지 화면이므로 합치지 않는다.
+        // ponytail: 간격은 고정값, 저비트레이트·다른 인코더 실소재로 재보정할 것.
+        constexpr double kFreezeGapS = 0.25;
+        if (!d.freeze.empty() && *p.freeze_open - d.freeze.back().end <= kFreezeGapS &&
+            (d.cuts.empty() || d.cuts.back().t < d.freeze.back().end - 1e-3)) {
+            p.freeze_open = d.freeze.back().start;
+            d.freeze.pop_back();
+        }
     }
 
     // silencedetect m=1 키: lavfi.silence_start.N / lavfi.silence_end.N, N = 채널 + 1.
