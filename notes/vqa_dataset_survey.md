@@ -130,6 +130,17 @@ MOS 데이터셋은 지각 화질 점수(4024)를 맞추는 데만 필요함. �
 - 102 ERROR: 암호화(CENC/PIFF 5개), 미지원 코덱(uncv, MPEG-H, T.35 트랙), 4 GB 오프셋 오버플로, mdat 2개, raw 비트스트림(.bits/.bs), opatom 인덱스 누락 등 → 타당함. `.txt/.xml/md5sum`도 102로 거부함.
 - 103 ERROR: `empty_edit_5s`(54건), `C0023S01.mxf`(17건), `loewe.ts`, `pmtchange.ts`, `mp4-init-nonkeyframe` 등 실제로 디코더가 오류를 내는 샘플 → 타당함.
 - **4001.001 오검출 의심**: edit list 샘플(`mov-1elist-*`, `mov-3elist*`, `mov_ibi_elst_starts_b`, `elst_ends_betn_b_and_i`, `mov_editlist_reorder_delay`, `empty_edit_5s` 등 14개)에서 시작 0.04~0.5 s 구간부터 4~28건씩 나옴. edit list로 앞부분을 잘라낸 B-frame 참조 문제로 보이며, 실제 화면이 깨지는지 육안 확인이 필요함.
+  - **재확인 (2026-11-30)**: edit list와 무관함. 검출은 파일 시작뿐 아니라 전체에 걸쳐 나오고, ffmpeg 디코딩 오류도 0건임.
+    - 12개는 합성 테스트 패턴임. 매 프레임 바뀌는 QR 코드 또는 testsrc2(격자에 맞춰 나타났다 사라지는 작은 사각형)라서 16x16 격자에 정렬된 돌발 경계가 매크로블록처럼 보임. 방송 소재에는 없는 화면이라 평가 대상에서 뺌.
+    - `empty_edit_5s.mp4`는 디코딩 오류 28건이 나고 화면 아래쪽이 실제로 깨짐. **정검출**임.
+    - 실사 소재인 `clip43qt3-hi.mov`(13건)는 SVQ1 320×240 저화질 코덱이라 화면 전체에 블록 깨짐이 실제로 보임. 정검출로 봄.
+    - 진짜 오검출은 생성 실소재 ducks_take_off(물결 수면, clean_ducks·silence_left_3s)임.
+  - **물결 오검출 수정 (2026-11-30)**: 물결 블록은 경계뿐 아니라 블록 안쪽 전체도 결이 강함. 내부 평균 이웃 차이(G)가 12~16임. 반면 실제 깨진 블록은 G가 0~4로 평탄함. 그래서 `경계 >= 비율*(G+2)` 조건을 더함.
+    - 경계/(G+2) 값은 물결이 1.9~2.9, empty_edit_5s 깨짐이 13~18임.
+    - 생성 실소재: ducks 오검출 2건이 사라져 MISS 2 / EXTRA 8이 됨(이전 10).
+    - FATE MOV(결과 `VQA_QC\fate_out_mb`):
+      - 정검출은 대부분 유지됨: empty_edit_5s 28→26, clip43qt3 13→9.
+      - 합성 패턴 12개는 3~26건으로 이전과 비슷함(평가 제외 대상).
 - 기타: 6001이 iLBC(저비트레이트 음성 코덱)와 XDCAM MXF(`omneon_*`, 100건)에서 나옴. 4002.001(블랙)은 Dolby Vision 샘플 시작 0.4 s, 4023은 alpha·360°·DVD 정지 화면에서 나옴. 소재 특성상 타당한지 따로 확인해야 함.
 
 **EBU loudness test set v05 (101 요약값)** — vqa CLI가 WAV를 받지 않아 `ffmpeg -c:a copy`로 MOV에 담아 측정함. vqa는 최종 I/LRA/True Peak만 내므로 순간·단기 최대값 시험(3341-9~14)은 제외함.

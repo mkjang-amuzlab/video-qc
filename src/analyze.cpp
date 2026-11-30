@@ -377,10 +377,22 @@ double block_edges(const Pix& px, int x0, int y0, double* inner, int* sides) {
     return (s[0] + s[1] + s[2] + s[3]) / (4.0 * kMb);
 }
 
+// 블록 내부 전체의 평균 이웃 픽셀 차이(가로·세로 평균). 물결처럼 블록 안까지 결이 강한 텍스처를 거르는 데 씀.
+double block_texture(const Pix& px, int x0, int y0) {
+    int dx = 0, dy = 0;
+    for (int y = y0; y < y0 + kMb; ++y)
+        for (int x = x0; x < x0 + kMb; ++x) {
+            if (x + 1 < x0 + kMb) dx += std::abs(px(0, x, y) - px(0, x + 1, y));
+            if (y + 1 < y0 + kMb) dy += std::abs(px(0, x, y) - px(0, x, y + 1));
+        }
+    return (dx + dy) / (2.0 * kMb * (kMb - 1));
+}
+
 // 한 프레임의 블록 경계를 계산하고, 조건을 만족하는 블록을 "깨진 블록"으로 표시한 뒤 4방향으로 이어진
 // 블록 묶음 중 가장 큰 것의 면적을 프레임 대비 %로 반환한다.
 // 깨진 블록 조건: 3변 이상이 강한 경계 && 평균 경계 >= kEdgeMin && 경계 >= 비율*(안쪽+2) &&
-// 직전 프레임 경계의 2배보다 큼(갑작스러움). skip(컷 프레임)이거나 직전 프레임 정보가 없으면 판정하지 않는다.
+// 직전 프레임 경계의 2배보다 큼(갑작스러움) && 경계 >= 비율*(블록 내부 전체 텍스처+2)(물결 등 강한 결 제외).
+// ponytail: 내부 텍스처 조건은 ducks_take_off 물결(비율 1.9~2.9)과 empty_edit_5s 깨짐(13~18) 기준. skip(컷 프레임)이거나 직전 프레임 정보가 없으면 판정하지 않는다.
 // 현재 프레임의 경계 값은 다음 프레임 비교를 위해 p.mb_edge에 저장.
 double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
     int bw = w / kMb, bh = h / kMb, n = bw * bh;
@@ -393,8 +405,10 @@ double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
             double in;
             int sides;
             edge[b] = float(block_edges(px, bx * kMb, by * kMb, &in, &sides));
-            hit[b] = !skip && sides >= 3 && edge[b] >= kEdgeMin && edge[b] >= (err ? kEdgeRatioErr : kEdgeRatio) * (in + 2) &&
-                     p.mb_edge[b] * 2 < edge[b];
+            double ratio = err ? kEdgeRatioErr : kEdgeRatio;
+            hit[b] = !skip && sides >= 3 && edge[b] >= kEdgeMin && edge[b] >= ratio * (in + 2) &&
+                     p.mb_edge[b] * 2 < edge[b] &&
+                     edge[b] >= ratio * (block_texture(px, bx * kMb, by * kMb) + 2);  // 후보 블록만 계산
         }
     p.mb_edge.swap(edge);
     int best = 0;
