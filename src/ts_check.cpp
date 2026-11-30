@@ -69,6 +69,8 @@ struct Pid {
     bool ts_have = false;
     uint64_t dts = 0, max_pts = 0;
     long long pts_pos = 0;
+    // 페이로드가 전부 0인 연속 패킷 수와 시작 위치 (디코더가 못 보는 손상, 103 추정)
+    long long zero_n = 0, zero_pos = 0;
 };
 
 // Ev: 검출된 이벤트 1건. a=시작 byte 위치, b=끝 byte 위치(점 이벤트면 a==b), note=설명. 나중에 at()으로 초 변환.
@@ -108,6 +110,7 @@ std::string fmt(const char* f, long long a = 0, long long b = 0, long long c = 0
 struct Scanner {
     std::vector<Pid> pids = std::vector<Pid>(8192);
     std::vector<Ev> ev[N_CHECKS];
+    std::vector<Ev> zeros;  // ES 페이로드 0 연속 구간 (TsResult::zero_payload)
     std::vector<int> pmt_list, es_list;
     int tb = -1;  // 시간 기준 PCR PID
     long long nulls = 0, packets = 0;
@@ -133,6 +136,15 @@ struct Scanner {
         }
         const Pt &a = *(it - 1), &b = *it;
         return (a.t + double(b.t - a.t) * (pos - a.pos) / (b.pos - a.pos)) / kTick;
+    }
+
+    // zero_end: ES PID의 "페이로드 전부 0" 연속이 끝남(pos = 끝 위치). kZeroRun개 이상이면 기록.
+    // H.264 등은 NAL 사이 0 패딩을 허용하지만 184바이트 패킷이 여러 개 연속으로 0인 경우는 손상으로 봄.
+    static constexpr int kZeroRun = 4;
+    void zero_end(Pid& s, int pid, long long pos) {
+        if (s.zero_n >= kZeroRun && zeros.size() <= 100)
+            zeros.push_back({s.zero_pos, pos, fmt("PID 0x%04llx payload all zero in %lld packets", pid, s.zero_n)});
+        s.zero_n = 0;
     }
 
     // gap: "무엇인가가 limit(초) 넘게 안 나타남" 검사. last = 직전 출현 위치(갱신됨), pos = 이번 위치.
@@ -348,6 +360,11 @@ struct Scanner {
         const uint8_t* p = b + off;
         int n = 188 - off;
         if (s.kind == ES) {
+            if (!tsc && std::all_of(p, p + n, [](uint8_t x) { return x == 0; })) {
+                if (s.zero_n++ == 0) s.zero_pos = pos;
+            } else if (s.zero_n) {
+                zero_end(s, pid, pos);
+            }
             if (pusi && s.first_pes < 0) s.first_pes = pos;
             if (pusi && !tsc) pes(s, pid, p, n, pos);
         } else if (pid == 0 || pid == 1 || pid == 0x10 || pid == 0x11 || s.kind == PMT_PID) {
@@ -477,6 +494,7 @@ TsResult ts_check(const std::string& path, long long max_bytes) {
         }
     if (S && !sc.pat) sc.add(PAT, 0, 0, "no valid PAT");
     for (int pid : sc.es_list) {
+        if (sc.pids[pid].zero_n) sc.zero_end(sc.pids[pid], pid, end);
         const Pid& s = sc.pids[pid];
         r.es.push_back({pid, s.stream_type, s.count, s.scrambled});
         if (s.count == 0) sc.add(PID, s.declared, s.declared, fmt("PID 0x%04llx declared in PMT, never present", pid));
@@ -505,6 +523,7 @@ TsResult ts_check(const std::string& path, long long max_bytes) {
     // 처리 불가 표시: TS sync가 없으면 모든 항목 N/A. CBR이 아니면 300.2.4만 N/A. PCR이 없으면(tb<0) 시간이 전부 0이라
     // 간격 기반 검사가 의미 없음을 note로 남긴다.
     r.pat = sc.pat;
+    for (const auto& e : sc.zeros) r.zero_payload.push_back({sc.at(e.a), sc.at(e.b), -1, e.a, e.note});
     r.info.id = "300";
     r.info.title = "TS";
     r.info.rows = {{"packet_size", std::to_string(S)},

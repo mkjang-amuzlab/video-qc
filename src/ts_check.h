@@ -19,6 +19,7 @@ struct TsResult {
     int packet_size = 0;            // 188 또는 192 (M2TS). 0 = TS sync 없음
     bool pat = false;               // CRC가 유효한 PAT section을 봄
     std::vector<int> pmt_missing;   // PAT에 나열됐으나 유효한 PMT section이 없는 PID
+    std::vector<Instance> zero_payload;  // ES 페이로드가 4패킷 이상 연속 전부 0인 구간 (main이 103 "추정"에 합침)
     // Es: PMT에 선언된 elementary stream 1개. packets = 해당 PID 패킷 수(0이면 선언만 되고 없음),
     // scrambled = transport_scrambling_control != 0 인 패킷 수.
     struct Es { int pid, stream_type; long long packets, scrambled; };

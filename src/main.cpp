@@ -157,6 +157,8 @@ int main(int argc, char** argv) {
     // clips(6001): 클리핑 구간. kOpen이면 파일 끝으로 닫고, 원인(같은 값 연속 등)을 note에 한글로 표기
     std::vector<Instance> errors, clips;
     for (auto& e : d.decode_errors) errors.push_back({e.t, e.t, -1, e.pos, e.where + " " + e.msg});
+    // 디코더가 정상 스트림으로 읽어 보고하지 않는 손상(TS 페이로드가 연속 0)도 103 추정으로 표시
+    for (auto e : ts.zero_payload) errors.push_back((e.note = "추정 " + e.note, e));
     for (auto& c : d.clips)
         clips.push_back({c.start, c.end == kOpen ? end : c.end, c.channel, -1,
                          c.over_one ? "정규화 풀스케일 초과" : c.same_value ? "클리핑 의심" : "연속 고레벨"});

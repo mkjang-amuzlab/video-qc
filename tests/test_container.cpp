@@ -83,6 +83,20 @@ int main() {
     drop.erase(drop.begin() + mid * 188, drop.begin() + (mid + 1) * 188);
     assert(count(ts_check(save("drop.ts", drop)), "300.1.4") == 1);
 
+    // 영상 패킷 페이로드 0: 3개 연속은 허용(패딩일 수 있음), 4개 연속이면 103 추정 구간 1건
+    assert(clean.zero_payload.empty());
+    auto zeroed = [&](int k) {
+        Bytes z = ts;
+        for (size_t i = mid; k; ++i)
+            if (pid(z, i) == 0x100) {  // 연속한 영상 패킷의 적응 필드 뒤 페이로드
+                size_t off = z[i * 188 + 3] & 0x20 ? 5 + z[i * 188 + 4] : 4;
+                std::fill(z.begin() + i * 188 + off, z.begin() + (i + 1) * 188, 0);
+                --k;
+            }
+        return ts_check(save("zero.ts", z));
+    };
+    assert(zeroed(3).zero_payload.empty() && zeroed(4).zero_payload.size() == 1);
+
     Bytes tei = ts;
     tei[mid * 188 + 1] |= 0x80;
     assert(count(ts_check(save("tei.ts", tei)), "300.2.1") == 1);
