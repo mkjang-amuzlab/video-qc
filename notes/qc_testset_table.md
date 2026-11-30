@@ -21,13 +21,13 @@
 | **101** 요약·라우드니스 | black5 (gop·loudness 행) | 전체 | EBU loudness test set v05 | 통과: I·LRA·True Peak 모두 Tech 3341/3342 허용오차 안 |
 | **6001** 클리핑 | clip.wav | clip_pcm | EBU 세트(True Peak) | 충분 |
 | **6002** 무음 | silence7, silence_left, silence_eof, two_audio, layout_change | silence_3s, silence_left_3s, black_with_silence | 없음 | 충분 |
-| **300.1.1** TS sync loss | test_container | 없음 | 없음 | 생성 실소재 없음 |
+| **300.1.1** TS sync loss | test_container | ts_sync_loss | 없음 | 충분 |
 | **300.1.2** sync byte | test_container | ts_sync_error | 없음 | 충분 |
 | **300.1.3** PAT | test_container, pat1s | ts_pat_gap | 없음 | 충분 |
 | **300.1.4** CC | test_container | ts_cc_error, ts_video_drop | 없음 | 충분 |
 | **300.1.5** PMT | test_container | ts_pmt_gap | 없음 | 충분 |
 | **300.1.6** PID 누락 | test_container (noaudio, audiogap) | ts_pid_gap | 없음 | 충분 |
-| **300.2.1~2.4** TEI, CRC, PCR 간격·정확도 | test_container, pcr200, cbr | 없음 | 없음 | 단위 테스트만 있음 |
+| **300.2.1~2.4** TEI, CRC, PCR 간격·정확도 | test_container, pcr200, cbr | ts_tei, ts_pat_crc, ts_pcr_gap, ts_pcr_jitter | 없음 | 충분 |
 | **300.2.5** PTS 간격 | test_container (ptsgap) | ts_pts_gap, ts_pid_gap(동반) | 없음 | 충분 |
 | **300.3.1** PTS < DTS | test_container (bframes 조작) | ts_dts_after_pts | 없음 | 충분 |
 | **300.3.2** DTS 감소 | test_container (bframes 조작) | ts_dts_back | 없음 | 충분 |
@@ -36,7 +36,7 @@
 
 **정리**
 - **실제 자료가 부족함**: 4001은 실제 전송 오류로 깨진 소재가 없음. VQEG HDTV 3을 다시 받거나, Aurora 리포트가 있는 내부 파일을 써야 함.
-- **생성 실소재가 없음**: 300.1.1, 300.2.1~300.2.4는 단위 테스트만 있음.
+- **TS 생성 실소재 추가 (2026-11-30)**: 300.1.1(패킷 사이 100바이트 삽입), 300.2.1(null 패킷 TEI), 300.2.2(PAT CRC), 300.2.3(PCR 0.3 s 누락), 300.2.4(PCR 3개 +2 µs) 5개를 만들었고 모두 HIT임. ts_sync_loss는 끼운 바이트 때문에 300.2.4와 102(크기가 188 배수 아님)도 함께 나오며, 이는 정상 판정이라 정답에 넣음.
 - **받는 중**: LIVE-APV STREAM3. 4024용 avt-vqdb는 432개를 모두 받았고 평가는 보류 중임.
 - **가장 확실한 정답 자료**: Aurora 리포트가 붙은 내부 방송·광고 파일. 현재 PDF 2건뿐임.
 - **생성 실소재 검증 결과**: `check_labels.py` 기준 MISS 2건(ts_video_zero의 103, ts_video_drop의 4001.001), 경계값 샘플 2건은 집계 제외.

@@ -139,6 +139,48 @@ def sync_errors(pkts):
         pkts[i][0] = 0x00
 
 
+def sync_loss(pkts):
+    """5 s 지점 패킷 사이에 0x00 100바이트를 끼움: 정렬이 깨져 재동기 필요(300.1.1) + sync byte 오류(300.1.2)."""
+    pkts.insert(span(pkts, 5, 6)[0], bytearray(100))
+
+
+def tei_nulls(pkts):
+    """null 패킷 10개에 TEI 비트를 켬. null이라 페이로드 손상 없이 300.2.1만 남음."""
+    for i in [i for i in span(pkts, 5, 6) if pid(pkts[i]) == 0x1FFF][:10]:
+        pkts[i][1] |= 0x80
+
+
+def pat_crc(pkts):
+    """PAT 섹션 1개의 transport_stream_id 바이트를 바꿔 CRC 불일치(300.2.2). 다음 PAT가 곧 와서 PAT 간격은 정상."""
+    i = next(i for i in span(pkts, 5, 6) if pid(pkts[i]) == 0 and pkts[i][1] & 0x40)
+    pkts[i][5 + pkts[i][4] + 4] ^= 0xFF
+
+
+def pcr_pkts(pkts, t0, t1):
+    for i in span(pkts, t0, t1):
+        p = pkts[i]
+        if pid(p) == VPID and p[3] & 0x20 and p[4] >= 7 and p[5] & 0x10:
+            yield p
+
+
+def pcr_gap(pkts):
+    """5.0~5.3 s PCR 플래그를 끔(필드 바이트는 남아 adaptation field 안 쓰레기로 무시됨): PCR 간격 > 100 ms."""
+    for p in pcr_pkts(pkts, 5, 5.3):
+        p[5] &= ~0x10
+
+
+def pcr_jitter(pkts):
+    """PCR 3개(5, 5.5, 6 s 부근)를 +2 µs(54 tick) 밂: CBR 선형 예측 대비 500 ns 초과(300.2.4)."""
+    for t in (5, 5.5, 6):
+        p = next(pcr_pkts(pkts, t, t + 0.1))
+        base = p[6] << 25 | p[7] << 17 | p[8] << 9 | p[9] << 1 | p[10] >> 7
+        ext = (p[10] & 1) << 8 | p[11]
+        v = base * 300 + ext + 54
+        base, ext = (v // 300) % (1 << 33), v % 300
+        p[6:12] = bytes([base >> 25 & 0xFF, base >> 17 & 0xFF, base >> 9 & 0xFF, base >> 1 & 0xFF,
+                         (base & 1) << 7 | 0x7E | ext >> 8, ext & 0xFF])
+
+
 def video_zero(pkts):
     """비디오 패킷 150개의 payload를 0으로 채움 → 디코딩 오류·매크로블로킹."""
     n = 0
@@ -231,6 +273,13 @@ def main():
     ts_edit(base, "ts_pat_gap.ts", replace_pid_with_null(0, 4, 6), [e("300.1.3", 4, 6)], "PAT 2초 누락(null로 대체)")
     ts_edit(base, "ts_pmt_gap.ts", replace_pid_with_null(PMT_PID, 4, 6), [e("300.1.5", 4, 6)], "PMT 2초 누락")
     ts_edit(base, "ts_sync_error.ts", sync_errors, [e("300.1.2", 5, 6)], "sync byte 10개 손상")
+    ts_edit(base, "ts_sync_loss.ts", sync_loss,
+            [e("300.1.1", 5, 5), e("300.1.2", 5, 5), e("300.2.4", 5, 5), e("102", note="크기가 188 배수 아님")],
+            "패킷 사이 100바이트 끼움: sync 잃고 재동기. 끼운 바이트만큼 PCR 위치가 밀려 300.2.4, 파일 크기로 102 동반")
+    ts_edit(base, "ts_tei.ts", tei_nulls, [e("300.2.1", 5, 6)], "null 패킷 10개 TEI=1")
+    ts_edit(base, "ts_pat_crc.ts", pat_crc, [e("300.2.2", 5, 6)], "PAT 1개 CRC 불일치")
+    ts_edit(base, "ts_pcr_gap.ts", pcr_gap, [e("300.2.3", 5, 5.3)], "5.0~5.3 s PCR 없음")
+    ts_edit(base, "ts_pcr_jitter.ts", pcr_jitter, [e("300.2.4", 5, 6.1)], "PCR 3개 +2 µs")
     ts_edit(clean[1], "ts_video_zero.ts", video_zero, [e("103", 5, 7), e("4001.001", 5, 7)], "비디오 payload 150패킷 0으로")
     ts_edit(clean[2], "ts_video_drop.ts", video_drop,
             [e("300.1.4", 5, 7), e("103", 5, 7), e("4001.001", 5, 7)], "비디오 300패킷 유실")
