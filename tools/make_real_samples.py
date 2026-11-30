@@ -200,6 +200,17 @@ def main():
          extra_in=["-f", "lavfi", "-i", f"pal75bars=s=1920x1080:r=50:d={DUR}"],
          fc="[0:v][1:v]overlay=enable='between(t,4,6)'", expect=[e("4012", 4, 6)])
 
+    # 4022 짧은 장면: 5 s에 A → S(L프레임, 25i 기준) → C로 하드 컷. 소스 조합 5개 x 길이 3종 = 재현율 측정용.
+    # 짧은 샷 뒤에 A로 돌아오면 플래시 규칙에 걸리므로 다른 소스 C로 이어 붙임.
+    for i in range(5):
+        a, sh, c = s[i], s[(i + 1) % 5], s[(i + 2) % 5]
+        for L in (2, 4, 8):
+            d = L * 0.04
+            make(f"short{L}_{i}.ts", a, extra_in=["-i", os.path.join(SRC_DIR, sh), "-i", os.path.join(SRC_DIR, c)],
+                 fc=f"[0:v][1:v]overlay=enable='between(t,5,{5 + d - 0.01:.2f})'[x];"
+                    f"[x][2:v]overlay=enable='gte(t,{5 + d - 0.01:.2f})'",
+                 expect=[e("4022", 5, 5 + d, frames=L)], note=f"{a} → {sh} {L}프레임 → {c}")
+
     # 4023 중앙 정렬
     make("offcenter_pillar.ts", s[3], vf="scale=1440:1080,pad=1920:1080:120:0:black",
          expect=[e("4023", 0, DUR)], note="좌 120px / 우 360px")
