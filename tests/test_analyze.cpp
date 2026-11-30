@@ -28,6 +28,7 @@ int main() {
     auto b3 = analyze(S("black3.ts"), O);
     assert(judge(b3.black, O.black_s, b3.duration).empty());
     assert(judge(b3.black, T.black_s, b3.duration).size() == 1);
+    assert(analyze(S("black_noisy.ts"), O).black.size() == 1);  // 노이즈 블랙(Y 14~18)도 검정
 
     assert(analyze(S("motion.ts"), O).freeze.empty());
 
@@ -113,7 +114,8 @@ int main() {
     assert(m.macroblock.empty() && cb.macroblock.empty() && ss.macroblock.empty() && fl.macroblock.empty() && l.macroblock.empty());
 
     // 103: 손상 패킷이 보고됨; 101 요약 행
-    assert(!analyze(S("corrupt.ts"), O).decode_errors.empty());
+    auto cor = analyze(S("corrupt.ts"), O);
+    assert(!cor.decode_errors.empty() && cor.macroblock.empty());  // 오류 창 차분 검사: 깨끗한 블랙 화면엔 없음
     bool gop = false, loud = false;
     for (auto& [k, v] : d.summary) gop |= k == "gop", loud |= k.rfind("loudness", 0) == 0;
     assert(gop && loud);

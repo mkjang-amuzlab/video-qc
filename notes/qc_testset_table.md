@@ -9,8 +9,8 @@
 
 | 항목 | 단위 테스트 | 생성 실소재 | 공개·보유 데이터 | 상태 |
 |---|---|---|---|---|
-| **4002.001** 블랙 | black5, black3, logo | black_2s, black_near_y16, black_with_silence | 없음 | 충분 |
-| **4002.003** 프리즈 | freeze_eof, freeze2f, still_gop, still_cut, motion | freeze_3s, freeze_0.5s | 없음 | 충분. 저비트레이트 실소재는 부족 |
+| **4002.001** 블랙 | black5, black3, black_noisy, logo | black_2s, black_noisy, black_near_y16(정상), black_with_silence | 없음 | 충분 |
+| **4002.003** 프리즈 | freeze_eof, freeze2f, still_gop, still_cut, motion | freeze_3s, freeze_0.5s(정상) | 없음 | 충분. 저비트레이트 실소재는 부족 |
 | **4012** 컬러바 | smptebars, smptehdbars, ebubars10 | colorbar_smptehd_head, colorbar_ebu_mid | 없음 | 충분 |
 | **4023** 중앙 정렬 | offcenter | offcenter_pillar, letterbox_center(정상) | 없음 | 충분 |
 | **4022** 짧은 장면 | short_scene, short_dark, flash | short{2,4,8}_{0..4} 15개 | `dataset\SBD` (AutoShot, ClipShots, PlanetEarth, RAI) | 자료는 충분. **재현율 15/15**(생성 실소재), **PlanetEarth 11편에서 실제 짧은 샷 1/1 검출, 오검출 5건**(구 규칙 약 36건) |
@@ -39,9 +39,10 @@
 - **TS 생성 실소재 추가 (2026-11-30)**: 300.1.1(패킷 사이 100바이트 삽입), 300.2.1(null 패킷 TEI), 300.2.2(PAT CRC), 300.2.3(PCR 0.3 s 누락), 300.2.4(PCR 3개 +2 µs) 5개를 만들었고 모두 HIT임. ts_sync_loss는 끼운 바이트 때문에 300.2.4와 102(크기가 188 배수 아님)도 함께 나오며, 이는 정상 판정이라 정답에 넣음.
 - **받는 중**: LIVE-APV STREAM3. 4024용 avt-vqdb는 432개를 모두 받았고 평가는 보류 중임.
 - **가장 확실한 정답 자료**: Aurora 리포트가 붙은 내부 방송·광고 파일. 현재 PDF 2건뿐임.
-- **생성 실소재 검증 결과**: `check_labels.py` 기준 MISS 1건(ts_video_drop의 4001.001), 경계값 샘플 2건은 집계 제외.
+- **생성 실소재 검증 결과**: `check_labels.py` 기준 MISS 0건, EXTRA 9건, MISS?(경계값) 없음.
+- **블랙·프리즈 경계값 정리 (2026-11-30)**: black_near_y16(Y=30)은 블랙 기준 밖이고 freeze_0.5s는 기준 2 s 미만이라, 둘 다 검출하지 않는 것이 규격대로임. 오검출 확인용 정상 샘플로 다시 라벨함. 대신 인코딩 노이즈가 있는 블랙(Y 14~18)을 pix_th=0(Y≤16)에서 놓치는 것을 확인해 blackdetect `pix_th`를 0.02(8비트 제한 범위 Y≤20)로 완화함. Aurora 규격(0 %)보다 느슨하지만 recall을 위해 택함. 단위 샘플 black_noisy와 생성 실소재 black_noisy 모두 검출되고 xiph_svt 오검출 0건.
 - **103 TS 페이로드 0 검사 (2026-11-30)**: ts_video_zero는 0으로 채운 페이로드에서 NAL이 일찍 끝나 디코더가 정상 스트림으로 읽고 아무 오류도 내지 않음. 그래서 TS 단계에서 ES PID 페이로드가 4패킷 이상 연속 전부 0이면 103 "추정"으로 표시함(3패킷까지는 NAL 사이 0 패딩일 수 있어 허용). ts_video_zero HIT, xiph_svt 5개 오검출 0건.
-- **ts_video_drop 4001.001 미검출**: 패킷 유실로 3프레임이 빠지고 나머지는 은닉 처리되어 블록이 16px 단위로 밀림. 텍스처가 많은 인터레이스 소재라 밀린 블록의 경계 강도가 블록 내부와 비슷해(중앙값 약 8 대 8) 경계 비율 기반 검출기로는 보이지 않음. 103과 300.1.4로는 검출됨. 추후 재검토.
+- **ts_video_drop 4001.001 (2026-11-30)**: 패킷 유실로 3프레임이 빠지고 나머지는 은닉 처리되어 블록이 16px 단위로 밀림. 텍스처가 많은 인터레이스 소재라 밀린 블록의 공간 경계 강도가 블록 내부와 비슷해(중앙값 약 8 대 8) 기존 검출기로는 안 보였음. 디코더 오류 창(2초) 안에서만 직전 프레임과의 차분에도 같은 블록 경계 검사를 하도록 바꿔 검출함. 사람이 검수하므로 recall을 우선해 차분 검사도 완화 비율 2를 씀. 차분 검사는 정상 소재에서도 물결(ducks 프레임당 최대 60블록)·MPEG-2 블로킹(clean_mpeg2 173블록)에 걸려 오류 창 밖에서는 쓰지 않음. EXTRA는 8 → 9건(ts_sync_error 5.2 s 4001.001, 디코더가 같은 곳에서 MB 오류를 보고한 실제 은닉 손상이라 타당함), xiph_svt 5개 오검출 0건.
 - **공개 데이터 검사 결과** (상세는 vqa_dataset_survey.md 7.1)
   - FATE 91개: 크래시 0건, 102/103 판정 타당함. MOV의 4001.001 검출은 edit list와 무관함. 12개는 QR·testsrc2 합성 패턴이라 평가에서 빼고, empty_edit_5s와 clip43qt3(SVQ1 저화질)는 실제로 깨진 정검출임. 진짜 오검출은 생성 실소재 ducks_take_off의 물결 수면이었음. 블록 내부 텍스처 조건을 추가해 없앰(EXTRA 10→8).
   - EBU: 101 라우드니스 값이 규격 허용오차 안에 들어옴. vqa CLI가 WAV를 직접 받지 않음.

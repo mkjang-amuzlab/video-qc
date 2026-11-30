@@ -23,6 +23,9 @@ sample(black5.ts
   -f lavfi -i sine=f=1000:sample_rate=48000:d=9
   -filter_complex [0:v][1:v][2:v]concat=n=3:v=1:a=0[v] -map [v] -map 3:a ${ENC})
 
+# 인코딩 노이즈가 있는 블랙(Y 약 14~18): pix_th=0이면 놓침.
+sample(black_noisy.ts -f lavfi -i color=c=black:${V}:d=3,noise=alls=4:allf=t ${ENC})
+
 sample(black3.ts
   -f lavfi -i testsrc=${V}:d=2 -f lavfi -i color=c=black:${V}:d=3 -f lavfi -i testsrc=${V}:d=2
   -f lavfi -i sine=f=1000:sample_rate=48000:d=7

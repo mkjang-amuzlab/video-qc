@@ -224,7 +224,9 @@ def main():
     make("black_2s.ts", s[1], vf="drawbox=c=black:t=fill:enable='between(t,4,6)'",
          expect=[e("4002.001", 4, 6)])
     make("black_near_y16.ts", s[2], vf="drawbox=c=0x101010:t=fill:enable='between(t,4,6)'",
-         expect=[e("4002.001", 4, 6, borderline=True)], note="Y≈16 근처 near-black. 임계값 경계 확인용")
+         note="Y=30 near-black. 블랙 기준(Y<=20) 밖이라 검출되면 오검출")
+    make("black_noisy.ts", s[2], vf="drawbox=c=black:t=fill:enable='between(t,4,6)',noise=alls=4:allf=t:enable='between(t,4,6)'",
+         expect=[e("4002.001", 4, 6)], note="인코딩 노이즈가 있는 블랙(Y 14~18)")
     make("black_with_silence.ts", s[3], vf="drawbox=c=black:t=fill:enable='between(t,4,6)'",
          af="volume=0:enable='between(t,4,6)'",
          expect=[e("4002.001", 4, 6), e("6002", 4, 6)], note="블랙+무음 동반 옵션 확인")
@@ -233,7 +235,7 @@ def main():
     make("freeze_3s.ts", s[4], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=349:replace=200",
          expect=[e("4002.003", 4, 7)])
     make("freeze_0.5s.ts", s[0], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=224:replace=200",
-         expect=[e("4002.003", 4, 4.5, borderline=True)], note="짧은 프리즈. 최소 길이 기준 확인용")
+         note="0.5 s 프리즈. 기준 2 s 미만이라 검출되면 오검출")
 
     # 4012 컬러바 (시작 3초 슬레이트)
     make("colorbar_smptehd_head.ts", s[1], extra_in=["-f", "lavfi", "-i", f"smptehdbars=s=1920x1080:r=50:d={DUR}"],

@@ -98,6 +98,7 @@ struct Pipe {
     // [4001 매크로블로킹] 직전 프레임의 16x16 블록별 경계 강도 / 면적 임계값(%) / 디코더가 마지막으로
     // 오류 프레임이라고 알린 시각(초). 초기값 -1e9는 "오류 없음".
     std::vector<float> mb_edge;  // 4001: 이전 프레임의 블록 경계 강도
+    std::vector<uint8_t> prev_y;  // 4001: 이전 프레임 루마(8비트 환산), 오류 창의 시간 차분 검사용
     double mb_area = 0.05, err_t = -1e9;  // 면적 임계값(%); 디코더가 마지막으로 플래그한 프레임의 시각
     // [오디오 전용] 채널별 클리핑 상태, ebur128이 낸 마지막 라우드니스 값(문자열 그대로 보관).
     //  loud_i: 통합 라우드니스(LUFS), loud_lra: 라우드니스 레인지(LU), true_peak: 선형 true peak.
@@ -363,7 +364,10 @@ constexpr double kEdgeMin = 10, kEdgeRatio = 3, kEdgeRatioErr = 2, kErrWindowS =
 // 반환: 4변 바깥 경계 jump의 평균. *inner: 블록 안쪽 한 겹 안의 jump 평균, *sides: 변 단독으로 kEdgeMin 이상인 변 수.
 // 블록 4변의 평균 경계 점프; *sides = kEdgeMin에 단독으로 도달하는 변의 수 (텍스트/그래픽 획은
 // 보통 블록의 한두 변에만 맞고, 교체된 블록은 네 변 모두에 맞는다).
-double block_edges(const Pix& px, int x0, int y0, double* inner, int* sides) {
+// px(0, x, y) 대신 임의의 값 v(x, y)도 받음(시간 차분 검사).
+template <class V>
+double block_edges(V v, int x0, int y0, double* inner, int* sides) {
+    auto px = [&](int, int x, int y) { return v(x, y); };
     int s[4] = {}, in = 0, x1 = x0 + kMb - 1, y1 = y0 + kMb - 1;
     for (int i = 0; i < kMb; ++i) {
         int x = x0 + i, y = y0 + i;
@@ -395,23 +399,36 @@ double block_texture(const Pix& px, int x0, int y0) {
 // 직전 프레임 경계의 2배보다 큼(갑작스러움) && 경계 >= 비율*(블록 내부 전체 텍스처+2)(물결 등 강한 결 제외).
 // ponytail: 내부 텍스처 조건은 ducks_take_off 물결(비율 1.9~2.9)과 empty_edit_5s 깨짐(13~18) 기준. skip(컷 프레임)이거나 직전 프레임 정보가 없으면 판정하지 않는다.
 // 현재 프레임의 경계 값은 다음 프레임 비교를 위해 p.mb_edge에 저장.
+// 디코더 오류 창(err)에서는 직전 프레임과의 차분 d = 현재 - 직전에도 같은 경계 검사를 함: 은닉으로 밀려 들어온
+// 블록은 공간 경계가 주변 텍스처와 비슷해도 차분에서는 블록 경계를 따라 계단이 생김(ts_video_drop).
+// ponytail: 차분 검사는 정상 소재에서도 물결·MPEG-2 블로킹에 걸림(ducks 최대 60블록, clean_mpeg2 173블록)이라
+// 오류 창에서만 씀. 사람이 검수하므로 recall 우선: 비율도 kEdgeRatioErr(2)로 완화.
 double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
     int bw = w / kMb, bh = h / kMb, n = bw * bh;
     std::vector<float> edge(n, 0);
     std::vector<uint8_t> hit(n, 0);
     skip |= p.mb_edge.size() != edge.size();
+    auto cur = [&](int x, int y) { return px(0, x, y); };
+    auto diff = [&](int x, int y) { return px(0, x, y) - p.prev_y[size_t(y) * w + x]; };
     for (int by = 1; by < bh - 1; ++by)  // 테두리 블록은 바깥 이웃이 없음: 검사하지 않음
         for (int bx = 1; bx < bw - 1; ++bx) {
             int b = by * bw + bx;
             double in;
             int sides;
-            edge[b] = float(block_edges(px, bx * kMb, by * kMb, &in, &sides));
+            edge[b] = float(block_edges(cur, bx * kMb, by * kMb, &in, &sides));
             double ratio = err ? kEdgeRatioErr : kEdgeRatio;
             hit[b] = !skip && sides >= 3 && edge[b] >= kEdgeMin && edge[b] >= ratio * (in + 2) &&
                      p.mb_edge[b] * 2 < edge[b] &&
                      edge[b] >= ratio * (block_texture(px, bx * kMb, by * kMb) + 2);  // 후보 블록만 계산
+            if (!hit[b] && !skip && err) {
+                double e = block_edges(diff, bx * kMb, by * kMb, &in, &sides);
+                hit[b] = sides >= 3 && e >= kEdgeMin && e >= ratio * (in + 2);
+            }
         }
     p.mb_edge.swap(edge);
+    p.prev_y.resize(size_t(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) p.prev_y[size_t(y) * w + x] = uint8_t(px(0, x, y));
     int best = 0;
     std::vector<int> todo;
     for (int s = 0; s < n; ++s) {
@@ -744,10 +761,11 @@ Detections analyze(const std::string& path, const Template& t) {
         p->st = fmtc->streams[vi];
         // 비디오 필터 그래프:
         //  blackdetect d=0 (최소 길이 제한 없음: 길이 판정은 judge에서), pic_th=0.95 (픽셀의 95% 이상이 검정이면 검정 프레임),
-        //                pix_th=0 (루마가 최저치인 픽셀만 검정으로 인정)
+        //                pix_th=0.02 (루마가 최저치+2%(8비트 제한 범위 Y<=20) 이하인 픽셀을 검정으로 인정.
+        //                Aurora 기준은 0%지만 인코딩 노이즈(Y 14~18)가 있는 블랙을 놓쳐 recall 우선으로 완화)
         //  freezedetect n=-60dB (프레임 간 차이가 -60dB 이하면 같은 화면), d=0 (최소 길이 제한 없음)
         //  scdet: 장면 전환 시각을 lavfi.scd.time 으로 표시 (컷/Short Scene 판정에 사용)
-        p->filters = "blackdetect=d=0:pic_th=0.95:pix_th=0,freezedetect=n=-60dB:d=0,scdet";
+        p->filters = "blackdetect=d=0:pic_th=0.95:pix_th=0.02,freezedetect=n=-60dB:d=0,scdet";
         p->mb_area = t.mb_area_pct;
         p->open_decoder();
         d.fps = av_q2d(av_guess_frame_rate(fmtc.get(), p->st, nullptr));
