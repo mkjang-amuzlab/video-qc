@@ -19,6 +19,7 @@ struct Template {
     //   silence_db: 무음 판정 레벨(dB, 예: -70). 검출기(analyze)에서 사용
     double black_s, freeze_s, silence_s, silence_db;
     int short_scene_frames = 8;     // 4022: 컷 간격이 이 프레임 수 이하이면 오류
+    double black_pix_th = 0.02;     // 4002.001: 루마가 최저치+이 비율(8비트 제한 범위 0.02 = Y<=20) 이하면 검정 픽셀. 0이면 Aurora 기준(Y<=16)
     double mb_area_pct = 0.05;      // 4001: 깨진 블록 영역 하나가 프레임의 최소 이 % 이상
     double center_tol = 0.01;       // 4023: 허용되는 여백 차이, 폭/높이의 비율
     double clip_dbfs = -0.1;        // 6001: |sample|이 이 레벨 이상이고 ...

@@ -7,7 +7,7 @@
 | 구분 | 위치 | 비고 |
 |---|---|---|
 | 로컬 PC | Windows 11, 저장소 `D:\dev\VideoQualityAssessment` | ffmpeg·python 있음. 빌드는 하지 않음 |
-| 빌드 서버 | `192.168.0.246`, 소스 `/home/mkjang/vqa` | SSH 키 접속. Docker 이미지 `vqa-dev`에서 빌드·실행 |
+| 빌드 서버 | `192.168.0.246`, 소스 `/home/mkjang/workspace/dev/vqa` | SSH 키 접속. Docker 이미지 `vqa-dev`에서 빌드·실행 |
 | 데이터 (서버) | `/mnt/AI/mkjang/dataset/VQA_QC`, `/mnt/AI/mkjang/dataset/SBD` | 컨테이너에서는 각각 `/data`, `/sbd`로 마운트해서 씀 |
 | 데이터 (로컬) | `T:\mkjang\dataset\VQA_QC`, `T:\mkjang\dataset\SBD` | 서버 `/mnt/AI/mkjang/...`와 같은 SMB 공유. 쓰기가 느려서 큰 파일은 서버로 `scp`하는 편이 빠름 |
 | 4024 데이터 | `T:\mkjang\VQA\avt-vqdb` | avt-vqdb 432개. 4024는 보류 중 |
@@ -26,7 +26,7 @@
 서버에서 `vqa-webui` 컨테이너로 상시 실행 중임. 주소는 `http://192.168.0.246:8091` (8090에서 바꿈).
 
 ```
-docker run -d --rm --name vqa-webui -u 1000:1000 -v /home/mkjang/vqa:/src -w /src -p 8091:8090 vqa-dev python3 tools/webui.py
+docker run -d --rm --name vqa-webui -u 1000:1000 -v /home/mkjang/workspace/dev/vqa:/src -w /src -p 8091:8090 vqa-dev python3 tools/webui.py
 ```
 
 `--rm`이라 서버 재부팅이나 `docker stop` 뒤에는 위 명령으로 다시 띄워야 함. 소스를 바꿨으면 `./dev.sh`로 빌드한 뒤 컨테이너를 다시 시작함.
@@ -51,7 +51,7 @@ docker run -d --rm --name vqa-webui -u 1000:1000 -v /home/mkjang/vqa:/src -w /sr
   - `5136d40` TS 생성 실소재 5종(300.1.1, 300.2.1~2.4)
   - 103 TS 페이로드 0 검사(ES 패킷 4개 이상 연속 0이면 103 추정)
   - 4001 디코더 오류 창에서 프레임 차분 블록 경계 검사(ts_video_drop 검출). recall 우선으로 완화 비율 2를 씀. 실제 전송 오류 소재로 재확인 필요함
-  - 블랙 `pix_th` 0 → 0.02(Y≤20): 인코딩 노이즈 블랙(black_noisy) 검출용. black_near_y16·freeze_0.5s는 규격상 미검출이 맞아 정상 샘플로 다시 라벨함
+  - 블랙 `pix_th` 0 → 0.02(Y≤20): 인코딩 노이즈 블랙(black_noisy) 검출용. 템플릿 JSON의 `black_pix_th`로 조절함(0이면 Aurora 기준 Y≤16). 어두운 실소재(PlanetEarth 심해 등)는 0.02에서 오검출이 크게 늘어(10편 1분 구간 3→20건) 임계값만으로는 노이즈 블랙과 구분되지 않음. black_near_y16·freeze_0.5s는 규격상 미검출이 맞아 정상 샘플로 다시 라벨함
 - 남은 과제
   - **4022 어두운 화면 컷**: 기준값(kDarkY 43, kDarkMin 2.5, kDarkPost 5)을 실제 짧은 샷 1개로만 맞춤. 재검토 예정이며 PlanetEarth 오검출 5건 검토도 함께 보류 중임.
   - **4001 실제 전송 오류 소재**: 없음. VQEG HDTV 3 재다운로드나 Aurora 리포트가 있는 내부 파일이 필요함. 다운로드는 사용자 확인 후 진행.

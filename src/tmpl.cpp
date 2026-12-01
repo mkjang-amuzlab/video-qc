@@ -62,7 +62,7 @@ bool num(const std::string& s, double& out) {
 //   3) 파일을 읽고 AMUZ_ORIGIN을 기본값으로 시작해, JSON에 적힌 키만 덮어쓴다.
 //      name을 지정하지 않으면 파일명(디렉터리와 ".json" 제외)이 템플릿 이름이 된다.
 // 허용 키와 타입(그 외 키/타입 불일치는 에러):
-//   name(문자열), black_s, freeze_s, silence_s, silence_db, center_tol, mb_area_pct, clip_dbfs (숫자),
+//   name(문자열), black_s, freeze_s, silence_s, silence_db, center_tol, mb_area_pct, black_pix_th, clip_dbfs (숫자),
 //   short_scene_frames, clip_samples (숫자, int로 절삭), black_with_silence, freeze_with_silence (true/false)
 // 실패 시 nullopt를 반환하고 *err(널 허용)에 사유를 넣는다. 값 범위 검증은 하지 않는다.
 std::optional<Template> load_template(const std::string& s, std::string* err) {
@@ -98,6 +98,7 @@ std::optional<Template> load_template(const std::string& s, std::string* err) {
             else if (key == "silence_db" && is_num) t.silence_db = v;
             else if (key == "short_scene_frames" && is_num) t.short_scene_frames = int(v);
             else if (key == "center_tol" && is_num) t.center_tol = v;
+            else if (key == "black_pix_th" && is_num) t.black_pix_th = v;
             else if (key == "mb_area_pct" && is_num) t.mb_area_pct = v;
             else if (key == "clip_dbfs" && is_num) t.clip_dbfs = v;
             else if (key == "clip_samples" && is_num) t.clip_samples = int(v);

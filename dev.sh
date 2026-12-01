@@ -5,7 +5,7 @@
 #   VQA_RUN_ARGS="-p 8090:8090" ./dev.sh python3 tools/webui.py   docker run 추가 인자(테스트용 웹 UI)
 set -euo pipefail
 HOST=${VQA_HOST:-192.168.0.246}
-DIR=${VQA_DIR:-vqa}
+DIR=${VQA_DIR:-/home/mkjang/workspace/dev/vqa}
 IMG=${VQA_IMAGE:-vqa-dev}
 cd "$(dirname "$0")"
 

@@ -761,11 +761,14 @@ Detections analyze(const std::string& path, const Template& t) {
         p->st = fmtc->streams[vi];
         // 비디오 필터 그래프:
         //  blackdetect d=0 (최소 길이 제한 없음: 길이 판정은 judge에서), pic_th=0.95 (픽셀의 95% 이상이 검정이면 검정 프레임),
-        //                pix_th=0.02 (루마가 최저치+2%(8비트 제한 범위 Y<=20) 이하인 픽셀을 검정으로 인정.
-        //                Aurora 기준은 0%지만 인코딩 노이즈(Y 14~18)가 있는 블랙을 놓쳐 recall 우선으로 완화)
+        //                pix_th=t.black_pix_th (기본 0.02: 루마가 최저치+2%(8비트 제한 범위 Y<=20) 이하인 픽셀을 검정으로 인정.
+        //                Aurora 기준은 0%지만 인코딩 노이즈(Y 14~18)가 있는 블랙을 놓쳐 recall 우선으로 완화.
+        //                대신 어두운 실소재(심해 등)가 블랙으로 잡히므로 템플릿 black_pix_th로 조절)
         //  freezedetect n=-60dB (프레임 간 차이가 -60dB 이하면 같은 화면), d=0 (최소 길이 제한 없음)
         //  scdet: 장면 전환 시각을 lavfi.scd.time 으로 표시 (컷/Short Scene 판정에 사용)
-        p->filters = "blackdetect=d=0:pic_th=0.95:pix_th=0.02,freezedetect=n=-60dB:d=0,scdet";
+        char bd[96];
+        std::snprintf(bd, sizeof bd, "blackdetect=d=0:pic_th=0.95:pix_th=%g,freezedetect=n=-60dB:d=0,scdet", t.black_pix_th);
+        p->filters = bd;
         p->mb_area = t.mb_area_pct;
         p->open_decoder();
         d.fps = av_q2d(av_guess_frame_rate(fmtc.get(), p->st, nullptr));

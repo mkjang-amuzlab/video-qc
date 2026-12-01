@@ -29,6 +29,8 @@ int main() {
     assert(judge(b3.black, O.black_s, b3.duration).empty());
     assert(judge(b3.black, T.black_s, b3.duration).size() == 1);
     assert(analyze(S("black_noisy.ts"), O).black.size() == 1);  // 노이즈 블랙(Y 14~18)도 검정
+    {auto strict = O; strict.black_pix_th = 0;  // 템플릿 black_pix_th가 필터에 전달됨: Aurora 기준(Y<=16)이면 놓침
+     assert(analyze(S("black_noisy.ts"), strict).black.empty());}
 
     assert(analyze(S("motion.ts"), O).freeze.empty());
 
