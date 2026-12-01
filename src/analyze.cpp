@@ -466,7 +466,7 @@ void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     // 때만 확정함(노출이 따라오는 컷 직후 프레임이 또 컷으로 잡히는 것 방지).
     // ponytail: PlanetEarth 11편 기준값. 짧은 샷 06편 29787(점수 2.9/5.5, Y 10/19)을 잡고 새 오검출 0건. full range 기준
     // 40이면 놓치고 60이면 오검출 2건. full range(JPEG) 소스는 블랙이 0이라 조금 덜 낮춰짐.
-    constexpr double kCutScore = 10, kDarkY = 43, kDarkMin = 2.5;
+    constexpr double kCutScore = 10, kDarkY = 80, kDarkMin = 2.0;
     constexpr int kDarkPost = 5;
     const char* sc = meta(f, "lavfi.scd.score");
     double score = sc ? std::strtod(sc, nullptr) : 0;

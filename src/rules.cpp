@@ -35,9 +35,12 @@ std::vector<Instance> short_scenes(const std::vector<Cut>& cuts, double fps, int
         if (frames > max_frames) continue;
         // 플래시 제외: 짧은 샷 이전 화면(a.before)과 짧은 샷 이후 첫 화면(b.at)의 8x8 휘도 차이 합이
         // 픽셀당 평균 10 이하이면 "원래 화면으로 복귀"한 것으로 보고 오류에서 뺀다.
-        int diff = 0;  // flash: 짧은 샷 뒤의 화면이 그 앞의 화면과 같음
-        for (size_t i = 0; i < a.before.size(); ++i) diff += std::abs(int(a.before[i]) - int(b.at[i]));
-        if (diff <= 10 * int(a.before.size())) continue;
+        // 어두운 화면은 화면 간 차이도 밝기에 비례해 작아지므로 기준을 블랙(16) 위 평균 휘도/64(최대 1)만큼 낮춤(최소 1.5).
+        int diff = 0, sum = 0;  // flash: 짧은 샷 뒤의 화면이 그 앞의 화면과 같음
+        for (size_t i = 0; i < a.before.size(); ++i)
+            diff += std::abs(int(a.before[i]) - int(b.at[i])), sum += a.before[i] + b.at[i];
+        double lum = std::clamp(sum / (2.0 * a.before.size()) - 16, 0.0, 64.0) / 64;
+        if (diff <= std::max(1.5, 10 * lum) * int(a.before.size())) continue;
         // 움직임·조명 변화 제외: 앞 장면 끝(a.pre), 짧은 샷 내부(b.inner), 뒤 장면 시작(b.post)이 모두
         // 안정적이어야 함. 빠른 움직임·번개 등은 컷이 몰려 나오지만 이 구간들의 프레임 변화가 큼.
         // ponytail: PlanetEarth 11편 기준 임계값 12. 어두운 화면의 짧은 샷은 scdet 단계에서 놓침.

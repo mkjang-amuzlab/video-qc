@@ -255,6 +255,18 @@ def main():
                     f"[x][2:v]overlay=enable='gte(t,{5 + d - 0.01:.2f})'",
                  expect=[e("4022", 5, 5 + d, frames=L)], note=f"{a} → {sh} {L}프레임 → {c}")
 
+    # 4022 어두운 짧은 샷: 위와 같은 구성을 루마 16+(Y-16)*k로 눌러 어둡게 함(k=0.15/0.3/0.5, 최대 Y 약 49/82/125).
+    # scdet 점수는 화면 밝기에 비례해 작아져 밝은 소재보다 놓치기 쉬움. 어두운 컷 기준(kDarkY 등)의 여유 측정용.
+    for k in (15, 30, 50):
+        for i in range(3):
+            a, sh, c = s[i], s[(i + 1) % 5], s[(i + 2) % 5]
+            for L in (4, 8):
+                d = L * 0.04
+                make(f"dark{k}_short{L}_{i}.ts", a, extra_in=["-i", os.path.join(SRC_DIR, sh), "-i", os.path.join(SRC_DIR, c)],
+                     fc=f"[0:v][1:v]overlay=enable='between(t,5,{5 + d - 0.01:.2f})'[x];"
+                        f"[x][2:v]overlay=enable='gte(t,{5 + d - 0.01:.2f})',lutyuv=y='16+(val-16)*{k / 100}'",
+                     expect=[e("4022", 5, 5 + d, frames=L)], note=f"밝기 k={k / 100}. {a} → {sh} {L}프레임 → {c}")
+
     # 4023 중앙 정렬
     make("offcenter_pillar.ts", s[3], vf="scale=1440:1080,pad=1920:1080:120:0:black",
          expect=[e("4023", 0, DUR)], note="좌 120px / 우 360px")
