@@ -13,7 +13,7 @@
 | **4002.003** 프리즈 | freeze_eof, freeze2f, still_gop, still_cut, motion | freeze_3s, freeze_0.5s(정상) | 없음 | 충분. 저비트레이트 실소재는 부족 |
 | **4012** 컬러바 | smptebars, smptehdbars, ebubars10 | colorbar_smptehd_head, colorbar_ebu_mid | 없음 | 충분 |
 | **4023** 중앙 정렬 | offcenter | offcenter_pillar, letterbox_center(정상) | 없음 | 충분 |
-| **4022** 짧은 장면 | short_scene, short_dark, flash | short{2,4,8}_{0..4} 15개 | `dataset\SBD` (AutoShot, ClipShots, PlanetEarth, RAI) | 자료는 충분. **재현율 15/15**(생성 실소재), **PlanetEarth 11편에서 실제 짧은 샷 1/1 검출, 오검출 5건**(구 규칙 약 36건) |
+| **4022** 짧은 장면 | short_scene, short_dark, flash | short{2,4,8}_{0..4} 15개, 어두운 dark{15,30,50}_short{4,8}_{0..2} 18개 | `dataset\SBD` (AutoShot, ClipShots, PlanetEarth, RAI) | 자료는 충분. **재현율 33/33**(밝은 15 + 어두운 18, 생성 실소재), **PlanetEarth 11편 검출 8건**(실제 짧은 샷 1건 포함, 어두운 화면 기준 완화 전 6건)(구 규칙 약 36건) |
 | **4001.001** 매크로블로킹 | macroblock | ts_video_zero, ts_video_drop | VQEG HDTV 3(일시중지) | **부족**: 실제 전송 오류 소재 없음 |
 | **4024** 지각 화질 | test_pvq | 없음 | avt-vqdb 432개(4.13 GB, 받기 완료, `T:\mkjang\VQA\avt-vqdb`), LIVE-APV(받기 완료, 11개 zip 369 GB, `T:\mkjang\VQA\live-apv`), SVT 2022(일시중지) | 자료 확보 완료, 평가는 보류 |
 | **103** 디코딩 오류 | corrupt, test_container(페이로드 0) | ts_video_zero, ts_video_drop, 잘림 3종 | FATE 91개 | 충분 |
