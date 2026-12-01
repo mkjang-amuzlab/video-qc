@@ -4,22 +4,25 @@
 
 대상 검사 항목: 4024 PVQ(UVQ 1.5) 임계값 튜닝, 4001 매크로블로킹 검증.
 
-## 1. 확보 중 (LIVE-APV는 2026-12-01 다운로드 완료)
+## 1. 확보 중 (LIVE-APV는 2026-12-01 받은 뒤 삭제함)
 
 | 데이터셋 | 비고 |
 |---|---|
-| LIVE-APV | 서베이 목록에는 없음. 전문 제작 소스 + 압축 열화 |
+| LIVE-APV | 삭제함(MOS 없음, 아래 참고). 전문 제작 소스 + 압축 열화 |
 | SVT 2022 | 서베이 목록에는 없음. 전문 제작 소스 |
 | VQEG HDTV 3 | 서베이 목록에는 없음. 방송 HD + 압축·전송 오류 |
 
 세 데이터셋 모두 방송 소재와 성격이 가까워서 1순위 평가 세트로 씀.
 
-### LIVE-APV (다운로드 완료, 2026-12-01)
+### LIVE-APV (다운로드 후 삭제함, 2026-12-01)
+
+- **결론: 쓸모가 없어 `T:\mkjang\VQA\live-apv` 369 GB를 삭제함.** MOS를 받을 확인된 경로가 없고(공식 페이지에 MOS 파일 링크 없음, 영상은 Box 링크로만 받았고 신청 폼 패키지에 MOS가 있는지는 미확인), raw yuv라 바로 못 쓰고, 음성 샘플은 xiph_svt·PlanetEarth·SVT 2022로 대체됨. 다시 필요하면 `https://live.ece.utexas.edu/research/LIVE_APV_Study/apv_index.html` 신청 폼 또는 Box 링크로 재다운로드함. 아래는 삭제 전 확인한 내용임.
 
 - 위치: `T:\mkjang\VQA\live-apv\LIVELIVESTREAM{1..11}.zip` (서버 `/mnt/AI/mkjang/VQA/live-apv`). 합계 약 369 GB, 11개 모두 정상 완료(`download.log`, 오류 로그 0건).
 - 압축을 풀지 않고 `unzip -l`로만 확인함. 항목 335개는 전부 **무압축 raw `.yuv`**(헤더 없음, 파일당 약 1.9~3.7 GB)이고 mp4/ts 등 컨테이너 파일은 없음. MOS·라벨 파일도 없음(`READ BEFORE DOWNLOAD`는 Box 다운로드 안내뿐).
-- 구성: 소스 장면 45개(Runner, Basketball, Hammer, Soccer, TouchdownPass, netflixcrowdrun 등) × 변형 접미사 `a c d f i j o` 7종 = 315개, 그리고 접미사 `p` 20개(Basketball 12개 포함). 파일명에 해상도(1080/2160)와 fps(30, 일부 25)가 들어 있음. 접미사별 열화 조건은 이 폴더만으로는 알 수 없음(원 논문/사이트 확인 필요).
-- 이전 판단(5절)대로 라벨이 없어 4024 튜닝에는 못 쓰고, 정상 소재 오검출 확인용 음성 샘플로만 씀. raw yuv라 vqa에 바로 넣을 수 없고, 쓰려면 해상도를 지정해 ffmpeg로 인코딩해야 함(`-f rawvideo -pix_fmt yuv420p -s WxH`, 비트 깊이·크기는 미확인).
+- 구성: 소스 장면 45개(Runner, Basketball, Hammer, Soccer, TouchdownPass, netflixcrowdrun 등) × 변형 접미사 `a c d f i j o` 7종 = 315개, 그리고 접미사 `p` 20개(Basketball 12개 포함). 파일명에 해상도(1080/2160)와 fps(30, 일부 25)가 들어 있음. 접미사는 논문(arXiv 2106.08431, Fig. 4)에 따르면 `o` 원본, `c` H.264 압축, `a` 에일리어싱(스케일링), `i` 인터레이싱, `j` 저더(judder), `f` 플리커, `d` 프레임 드롭임. `p`는 논문에 없어 의미 미확인(Basketball 12개 등 20개). 원본은 1920x1080/3840x2160 YUV 4:2:0, 25~30 fps, 약 7초 클립임. 출처 사이트는 367개/97 콘텐츠/열화 7종으로 논문(315개/45 콘텐츠/6종)보다 확장된 버전이고, `p`는 그 확장분일 가능성이 있음.
+- 제작: UT Austin LIVE 연구실 + Amazon Prime Video. 라이브 스트리밍 스포츠 영상의 VQA 모델 개발·비교용이며, 40명이 4K TV로 평가한 MOS(영상당 약 38~40명)가 있음. 다만 MOS 파일은 받은 폴더에 없고 사이트에도 별도 파일 위치가 확인되지 않음.
+- 이전 판단(5절)대로 라벨이 없어 4024 튜닝에는 못 쓰고, 정상 소재 오검출 확인용 음성 샘플로만 씀. 다만 `d`(프레임 드롭)·`i`(인터레이스)·`o`(원본)는 열화 종류가 파일명으로 알려져 있어 프리즈·인터레이스류 검출의 참고 양성 샘플로 쓸 여지가 있음(프레임 위치 라벨은 없음). raw yuv라 vqa에 바로 넣을 수 없고, 쓰려면 해상도를 지정해 ffmpeg로 인코딩해야 함(`-f rawvideo -pix_fmt yuv420p -s WxH`, 비트 깊이·크기는 미확인).
 
 ### AVT-VQDB-UHD-1 (MOS 있는 압축 열화 영상)
 
