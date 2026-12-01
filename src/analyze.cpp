@@ -478,7 +478,7 @@ void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
             p.inner = std::max(d.cuts.back().inner, p.prev_diff), d.cuts.pop_back();
     }
     if (cut) {
-        d.cuts.push_back({t, p.prev_thumb, th, p.prev_diff, p.inner});
+        d.cuts.push_back({t, p.prev_thumb, th, p.prev_diff, p.inner, 0, dark});
         p.inner = 0, p.post_pending = true, p.dark_pending = dark;
     } else if (p.frames) {
         p.inner = std::max(p.inner, diff);

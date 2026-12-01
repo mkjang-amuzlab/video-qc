@@ -33,6 +33,8 @@ std::vector<Instance> short_scenes(const std::vector<Cut>& cuts, double fps, int
         const Cut &a = cuts[k - 1], &b = cuts[k];
         long frames = std::lround((b.t - a.t) * fps);
         if (frames > max_frames) continue;
+        // 어두운 기준으로 받은 컷은 실제 컷 직후 프레임의 점수 잔향(1프레임 간격)과 구분이 안 되므로 1프레임 샷은 제외.
+        if (frames < 2 && (a.dark || b.dark)) continue;
         // 플래시 제외: 짧은 샷 이전 화면(a.before)과 짧은 샷 이후 첫 화면(b.at)의 8x8 휘도 차이 합이
         // 픽셀당 평균 10 이하이면 "원래 화면으로 복귀"한 것으로 보고 오류에서 뺀다.
         // 어두운 화면은 화면 간 차이도 밝기에 비례해 작아지므로 기준을 블랙(16) 위 평균 휘도/64(최대 1)만큼 낮춤(최소 1.5).
