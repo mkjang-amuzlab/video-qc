@@ -4,7 +4,7 @@
 
 대상 검사 항목: 4024 PVQ(UVQ 1.5) 임계값 튜닝, 4001 매크로블로킹 검증.
 
-## 1. 확보 중 (2026-11-30 기준 다운로드 중)
+## 1. 확보 중 (LIVE-APV는 2026-12-01 다운로드 완료)
 
 | 데이터셋 | 비고 |
 |---|---|
@@ -13,6 +13,13 @@
 | VQEG HDTV 3 | 서베이 목록에는 없음. 방송 HD + 압축·전송 오류 |
 
 세 데이터셋 모두 방송 소재와 성격이 가까워서 1순위 평가 세트로 씀.
+
+### LIVE-APV (다운로드 완료, 2026-12-01)
+
+- 위치: `T:\mkjang\VQA\live-apv\LIVELIVESTREAM{1..11}.zip` (서버 `/mnt/AI/mkjang/VQA/live-apv`). 합계 약 369 GB, 11개 모두 정상 완료(`download.log`, 오류 로그 0건).
+- 압축을 풀지 않고 `unzip -l`로만 확인함. 항목 335개는 전부 **무압축 raw `.yuv`**(헤더 없음, 파일당 약 1.9~3.7 GB)이고 mp4/ts 등 컨테이너 파일은 없음. MOS·라벨 파일도 없음(`READ BEFORE DOWNLOAD`는 Box 다운로드 안내뿐).
+- 구성: 소스 장면 45개(Runner, Basketball, Hammer, Soccer, TouchdownPass, netflixcrowdrun 등) × 변형 접미사 `a c d f i j o` 7종 = 315개, 그리고 접미사 `p` 20개(Basketball 12개 포함). 파일명에 해상도(1080/2160)와 fps(30, 일부 25)가 들어 있음. 접미사별 열화 조건은 이 폴더만으로는 알 수 없음(원 논문/사이트 확인 필요).
+- 이전 판단(5절)대로 라벨이 없어 4024 튜닝에는 못 쓰고, 정상 소재 오검출 확인용 음성 샘플로만 씀. raw yuv라 vqa에 바로 넣을 수 없고, 쓰려면 해상도를 지정해 ffmpeg로 인코딩해야 함(`-f rawvideo -pix_fmt yuv420p -s WxH`, 비트 깊이·크기는 미확인).
 
 ### AVT-VQDB-UHD-1 (MOS 있는 압축 열화 영상)
 
