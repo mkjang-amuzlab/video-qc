@@ -10,7 +10,7 @@
 | 빌드 서버 | `192.168.0.246`, 소스 `/home/mkjang/workspace/dev/vqa` | SSH 키 접속. Docker 이미지 `vqa-dev`에서 빌드·실행 |
 | 데이터 (서버) | `/mnt/AI/mkjang/dataset/VQA_QC`, `/mnt/AI/mkjang/dataset/SBD` | 컨테이너에서는 각각 `/data`, `/sbd`로 마운트해서 씀 |
 | 데이터 (로컬) | `T:\mkjang\dataset\VQA_QC`, `T:\mkjang\dataset\SBD` | 서버 `/mnt/AI/mkjang/...`와 같은 SMB 공유. 쓰기가 느려서 큰 파일은 서버로 `scp`하는 편이 빠름 |
-| 4024 데이터 | `T:\mkjang\VQA\avt-vqdb` | avt-vqdb 432개. 4024는 보류 중 |
+| 4024 데이터 | `T:\mkjang\VQA\avt-vqdb` | avt-vqdb 432개. 4024는 사용하지 않을 예정(2026-12-03) |
 
 ## 2. 빌드와 실행 (`dev.sh`)
 
@@ -59,7 +59,7 @@ docker run -d --rm --name vqa-webui -u 1000:1000 -v /home/mkjang/workspace/dev/v
 - **블랙 `black_pix_th` 튜닝 (2026-12-03, 기본값 0.02 유지)**: 값별 PlanetEarth 11편 전체 4002.001 검출 수 0→68, 0.01→90, 0.015→114, 0.02→129. 생성 샘플은 `black_noisy`가 0.01부터 검출(0은 미검출), `black_near_y16` 0건·`black_2s` 1건은 전 구간 동일. 0.01은 오검출 39건을 줄이지만 샘플 노이즈 블랙이 Y 14~18이라 여유가 없어 실제 노이즈 블랙을 놓칠 위험이 있음. recall 우선이라 0.02 유지함. 어두운 실소재 오검출은 임계값으로는 못 줄이고 템플릿별 `black_pix_th`로 조절함. PlanetEarth 검출은 진짜 페이드·암전도 섞여 있어 정답 라벨이 없음.
 - **y4m 102 (2026-12-03, 변경 없음)**: y4m은 102 "형식 불명(매직 바이트 불일치)" ERROR, 나머지 항목 N/A. .txt/.xml과 같은 처리이고 방송 컨테이너(TS/MXF/MOV/MP4) 밖이라 유지함.
 - **4001 실제 전송 오류 소재**: 없음. VQEG HDTV 3 재다운로드나 Aurora 리포트가 있는 내부 파일이 필요함. 다운로드는 사용자 확인 후 진행.
-  - **4024**: 보류.
+  - **4024**: 사용하지 않을 예정(2026-12-03 사용자 결정). 평가 안 함.
 
 ## 6. 작업 규칙
 

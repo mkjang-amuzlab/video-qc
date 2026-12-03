@@ -15,7 +15,7 @@
 | **4023** 중앙 정렬 | offcenter | offcenter_pillar, letterbox_center(정상) | 없음 | 충분 |
 | **4022** 짧은 장면 | short_scene, short_dark, flash | short{2,4,8}_{0..4} 15개, 어두운 dark{15,30,50}_short{4,8}_{0..2} 18개 | `dataset\SBD` (AutoShot, ClipShots, PlanetEarth, RAI) | 자료는 충분. **재현율 33/33**(밝은 15 + 어두운 18, 생성 실소재), **PlanetEarth 11편 검출 6건**(실제 짧은 샷 1건 + 오검출 5건, 어두운 화면 기준 완화 전과 같음)(구 규칙 약 36건) |
 | **4001.001** 매크로블로킹 | macroblock | ts_video_zero, ts_video_drop | VQEG HDTV 3(일시중지) | **부족**: 실제 전송 오류 소재 없음 |
-| **4024** 지각 화질 | test_pvq | 없음 | avt-vqdb 432개(4.13 GB, 받기 완료, `T:\mkjang\VQA\avt-vqdb`), SVT 2022(받기 완료, 정상 소재 오검출 확인용), LIVE-APV는 MOS가 없어 삭제함 | 자료 확보 완료, 평가는 보류 |
+| **4024** 지각 화질 | test_pvq | 없음 | avt-vqdb 432개(4.13 GB, 받기 완료, `T:\mkjang\VQA\avt-vqdb`), SVT 2022(받기 완료, 정상 소재 오검출 확인용), LIVE-APV는 MOS가 없어 삭제함 | 자료 확보 완료, 평가는 안 함(2026-12-03 사용하지 않을 예정) |
 | **103** 디코딩 오류 | corrupt, test_container(페이로드 0) | ts_video_zero, ts_video_drop, 잘림 3종 | FATE 91개 | 충분 |
 | **102 / 102-D** 컨테이너 | clean.mp4/mxf/mpg | trunc_ts_70, trunc_mp4_nomoov, trunc_mxf_80 | FATE 91개 | 충분 |
 | **101** 요약·라우드니스 | black5 (gop·loudness 행) | 전체 | EBU loudness test set v05 | 통과: I·LRA·True Peak 모두 Tech 3341/3342 허용오차 안 |
