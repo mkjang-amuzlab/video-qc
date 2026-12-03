@@ -20,8 +20,8 @@ struct ItemResult { std::string id, name; std::vector<Instance> instances; bool 
 // 자유 형식 리포트 섹션 (101 summary, 102-D diagnosis, ...): 순서 있는 key/value 행.
 struct Section { std::string id, title; std::vector<std::pair<std::string, std::string>> rows; };
 
-// min_dur_s보다 엄격히 긴 구간만 유지; 열린 끝은 file_end에서 닫음. 시작 기준 정렬.
-// (초 단위. "초과" 비교이므로 길이가 min_dur_s와 정확히 같으면 제외됨. min_dur_s=0이면 길이 0 초과인 구간 전부.
+// 길이가 min_dur_s 이상인 구간만 유지; 열린 끝은 file_end에서 닫음. 시작 기준 정렬.
+// (초 단위. "이상" 비교이므로 길이가 min_dur_s와 정확히 같아도 포함됨. min_dur_s=0이면 길이 0 초과인 구간 전부.
 //  구간 병합은 하지 않고 channel은 그대로 유지. 동일 start면 입력 순서 유지(stable).)
 std::vector<Instance> judge(std::vector<Interval> raw, double min_dur_s, double file_end);
 

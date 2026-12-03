@@ -241,6 +241,8 @@ def main():
              expect=[e("4002.003", 4, 7)], br=br, note=f"{br}bps 프리즈 3 s")
     make("freeze_2.5s_2M.ts", s[2], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=324:replace=200",
          expect=[e("4002.003", 4, 6.5)], br="2M", note="2M 프리즈 2.5 s")
+    make("freeze_2.0s.ts", s[3], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=299:replace=200",
+         expect=[e("4002.003", 4, 6)], note="정확히 2.0 s 프리즈(기준값과 같음). recall 우선이라 검출해야 함")
     make("freeze_0.5s.ts", s[0], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=224:replace=200",
          note="0.5 s 프리즈. 기준 2 s 미만이라 검출되면 오검출")
 

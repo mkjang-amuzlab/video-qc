@@ -9,9 +9,10 @@
 std::vector<Instance> judge(std::vector<Interval> raw, double min_dur_s, double file_end) {
     std::vector<Instance> out;
     for (const auto& iv : raw) {
-        // 열린 끝(kOpen)은 파일 끝으로 닫은 뒤, 길이가 임계값을 "초과"하는 구간만 오류로 채택
-        double end = iv.end == kOpen ? file_end : iv.end;
-        if (end - iv.start > min_dur_s) out.push_back({iv.start, end, iv.channel, -1, {}});
+        // 열린 끝(kOpen)은 파일 끝으로 닫은 뒤, 길이가 임계값 "이상"인 구간을 오류로 채택(recall 우선: 정확히 2.0 s 프리즈도 검출).
+        // 1e-6은 타임스탬프 부동소수 오차 허용. 임계값 0(매크로블록·컬러바)은 길이 0 구간을 빼려고 "초과" 유지.
+        double end = iv.end == kOpen ? file_end : iv.end, len = end - iv.start;
+        if (min_dur_s > 0 ? len >= min_dur_s - 1e-6 : len > 0) out.push_back({iv.start, end, iv.channel, -1, {}});
     }
     // 채널이 섞여 있어도 시작 시각 순으로 정렬(동률은 입력 순서 유지)
     std::stable_sort(out.begin(), out.end(), [](const Instance& a, const Instance& b) { return a.start < b.start; });
