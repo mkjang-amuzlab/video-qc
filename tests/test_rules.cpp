@@ -62,6 +62,11 @@ int main() {
     assert(short_scenes({c1, c2}, 30, 8).empty());
     c2.post = 12;
     assert(short_scenes({c1, c2}, 30, 8).size() == 1);
+    c1.at.fill(60), c2.at.fill(150);  // 같은 구조가 이어지면(짧은 샷 첫 화면 ~ 뒤 첫 화면) 제외
+    for (int i = 0; i < 64; ++i) c1.at[i] = 40 + i, c2.at[i] = 80 + i;
+    assert(short_scenes({c1, c2}, 30, 8).empty());
+    for (int i = 0; i < 64; ++i) c2.at[i] = 150 - 2 * i;
+    assert(short_scenes({c1, c2}, 30, 8).size() == 1);
     c2.at.fill(32);  // (거의) blue로 복귀: flash
     assert(short_scenes({c1, c2}, 30, 8).empty());
 
