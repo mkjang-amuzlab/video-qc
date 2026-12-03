@@ -29,7 +29,7 @@ def ffmpeg(*args):
     subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args], check=True)
 
 
-def make(name, src, vf="", af="", expect=(), extra_in=(), fc=None, out_fmt=TS, note=""):
+def make(name, src, vf="", af="", expect=(), extra_in=(), fc=None, out_fmt=TS, note="", br=None):
     """src 영상 + 핑크 노이즈로 name을 만들고 라벨을 기록함."""
     dst = os.path.join(OUT, name)
     if not os.path.exists(dst):
@@ -42,7 +42,8 @@ def make(name, src, vf="", af="", expect=(), extra_in=(), fc=None, out_fmt=TS, n
         if af:
             args += ["-af", af]
         tmp = os.path.join(OUT, "_tmp_" + name)  # 실패 시 반쯤 쓴 파일이 남아 다음 실행에서 건너뛰지 않도록
-        ffmpeg(*args, *VIDEO, *out_fmt, tmp)
+        v = VIDEO if not br else [br if x == "12M" else str(int(br[:-1]) // 2) + "M" if x == "6M" else x for x in VIDEO]
+        ffmpeg(*args, *v, *out_fmt, tmp)
         os.replace(tmp, dst)
     labels.append({"file": name, "source": src, "expect": list(expect), "note": note})
     return dst
@@ -234,6 +235,12 @@ def main():
     # 4002.003 프리즈 (200번 프레임을 3초간 반복). 판정 기준은 AMUZ_TRANSCODED(블랙 0.2 s, 프리즈 2 s, 무음 1 s)
     make("freeze_3s.ts", s[4], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=349:replace=200",
          expect=[e("4002.003", 4, 7)])
+    # 저비트레이트(인코딩 노이즈·블록 변화가 큰 소재)에서도 프리즈가 검출되는지 확인
+    for br, src in (("2M", s[4]), ("1M", s[0])):
+        make(f"freeze_3s_{br}.ts", src, fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=349:replace=200",
+             expect=[e("4002.003", 4, 7)], br=br, note=f"{br}bps 프리즈 3 s")
+    make("freeze_2.5s_2M.ts", s[2], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=324:replace=200",
+         expect=[e("4002.003", 4, 6.5)], br="2M", note="2M 프리즈 2.5 s")
     make("freeze_0.5s.ts", s[0], fc="[0:v]split[a][b];[a][b]freezeframes=first=200:last=224:replace=200",
          note="0.5 s 프리즈. 기준 2 s 미만이라 검출되면 오검출")
 
