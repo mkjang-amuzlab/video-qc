@@ -218,6 +218,8 @@ MOS 데이터셋은 지각 화질 점수(4024)를 맞추는 데만 필요함. �
 | LIVE Mobile | 200개, 무선 패킷 손실·프레임 정지 포함(4002.003에도 쓸 수 있음) | 신청서 제출 |
 | LIVE-VQA (LIVE Video Quality Database) | 기준 10개 + 열화 150개(768×432 YUV). H.264 비트스트림을 IP·무선 손실 채널로 통과시킨 샘플 포함 | 관리자(Kalpana Seshadrinathan)에게 메일 요청 |
 | VQEG HDTV | 방송형 전송 오류 HRC | CDVL 로그인 |
+| BVI-Artefact (Bristol·Amazon, 2024) | 전문 제작 HD 소스 60개 → 480개. 10종 아티팩트(전송 오류, 프레임 누락, 블랙 프레임, 어두운 장면, 밴딩 등) 이진 라벨, 일부 프레임 단위 라벨. 4001·4002.001·4002.003에 해당 | 프로젝트 페이지 등록 양식 → 링크 메일 수신 |
+| BSCV (NTU, NeurIPS 2023) | YouTube-VOS·DAVIS 기반 H.264 비트스트림 손상 클립 2.8만 개, 오류 영역 마스크 포함. 4001 recall 확인용(저해상도) | GitHub README의 SharePoint 공개 링크(.tar.gz) |
 | LIVE Wireless | 무선 손실 | 사이트 중단 |
 | ONE-Lab/LiveVQA-new (HF) | 이미지 VQA(질의응답) 벤치마크 | 해당 없음 |
 | StInspector 테스트 파일 | CC 오류·PAT 공백·TEI·PCR 역행 TS | 공개 다운로드 없음 |
