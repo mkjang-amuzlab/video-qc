@@ -71,6 +71,7 @@ struct Pid {
     long long pts_pos = 0;
     // 페이로드가 전부 0인 연속 패킷 수와 시작 위치 (디코더가 못 보는 손상, 103 추정)
     long long zero_n = 0, zero_pos = 0;
+    bool zero_pusi = false;  // 0 연속 구간 안에 PUSI 패킷이 있었음(PES 헤더까지 0 → 손상)
 };
 
 // Ev: 검출된 이벤트 1건. a=시작 byte 위치, b=끝 byte 위치(점 이벤트면 a==b), note=설명. 나중에 at()으로 초 변환.
@@ -140,11 +141,14 @@ struct Scanner {
 
     // zero_end: ES PID의 "페이로드 전부 0" 연속이 끝남(pos = 끝 위치). kZeroRun개 이상이면 기록.
     // H.264 등은 NAL 사이 0 패딩을 허용하지만 184바이트 패킷이 여러 개 연속으로 0인 경우는 손상으로 봄.
+    // stuffing = 구간 안에 PUSI가 없고 바로 다음 PUSI 패킷이 PES start code로 시작함 → PES 끝의 zero
+    // stuffing(MPEG-2 ATSC 녹화본 utah-473에서 20~104패킷)이라 정상.
     static constexpr int kZeroRun = 4;
-    void zero_end(Pid& s, int pid, long long pos) {
-        if (s.zero_n >= kZeroRun && zeros.size() <= 100)
+    void zero_end(Pid& s, int pid, long long pos, bool stuffing = false) {
+        if (s.zero_n >= kZeroRun && !(stuffing && !s.zero_pusi) && zeros.size() <= 100)
             zeros.push_back({s.zero_pos, pos, fmt("PID 0x%04llx payload all zero in %lld packets", pid, s.zero_n)});
         s.zero_n = 0;
+        s.zero_pusi = false;
     }
 
     // gap: "무엇인가가 limit(초) 넘게 안 나타남" 검사. last = 직전 출현 위치(갱신됨), pos = 이번 위치.
@@ -362,8 +366,9 @@ struct Scanner {
         if (s.kind == ES) {
             if (!tsc && std::all_of(p, p + n, [](uint8_t x) { return x == 0; })) {
                 if (s.zero_n++ == 0) s.zero_pos = pos;
+                s.zero_pusi |= pusi;
             } else if (s.zero_n) {
-                zero_end(s, pid, pos);
+                zero_end(s, pid, pos, pusi && n >= 3 && p[0] == 0 && p[1] == 0 && p[2] == 1);
             }
             if (pusi && s.first_pes < 0) s.first_pes = pos;
             if (pusi && !tsc) pes(s, pid, p, n, pos);

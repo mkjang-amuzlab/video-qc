@@ -96,6 +96,19 @@ int main() {
         return ts_check(save("zero.ts", z));
     };
     assert(zeroed(3).zero_payload.empty() && zeroed(4).zero_payload.size() == 1);
+    {   // 다음 PES 시작(PUSI) 바로 앞 영상 패킷 4개가 0: PES 끝 zero stuffing이라 정상 (utah-473 MPEG-2)
+        Bytes z = ts;
+        size_t j = mid;
+        while (!(pid(z, j) == 0x100 && (z[j * 188 + 1] & 0x40))) ++j;
+        for (size_t i = j - 1, k = 4; k; --i)
+            if (pid(z, i) == 0x100) {
+                assert(!(z[i * 188 + 1] & 0x40));
+                size_t off = z[i * 188 + 3] & 0x20 ? 5 + z[i * 188 + 4] : 4;
+                std::fill(z.begin() + i * 188 + off, z.begin() + (i + 1) * 188, 0);
+                --k;
+            }
+        assert(ts_check(save("stuff.ts", z)).zero_payload.empty());
+    }
 
     Bytes tei = ts;
     tei[mid * 188 + 1] |= 0x80;

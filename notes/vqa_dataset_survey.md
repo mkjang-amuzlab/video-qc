@@ -216,6 +216,7 @@ MOS 데이터셋은 지각 화질 점수(4024)를 맞추는 데만 필요함. �
 | EPFL-PoliMI | H.264 CIF/4CIF, 패킷 손실률 0.1~10 % | zip이 ZipCrypto 암호화, 비밀번호는 메일로 요청(연구용) |
 | Poly@NYU Packet Loss | QVGA H.264, 프레임 전체 손실 + 프레임 복사 은닉 | RAR 비밀번호를 저자에게 메일로 요청 |
 | LIVE Mobile | 200개, 무선 패킷 손실·프레임 정지 포함(4002.003에도 쓸 수 있음) | 신청서 제출 |
+| LIVE-VQA (LIVE Video Quality Database) | 기준 10개 + 열화 150개(768×432 YUV). H.264 비트스트림을 IP·무선 손실 채널로 통과시킨 샘플 포함 | 관리자(Kalpana Seshadrinathan)에게 메일 요청 |
 | VQEG HDTV | 방송형 전송 오류 HRC | CDVL 로그인 |
 | LIVE Wireless | 무선 손실 | 사이트 중단 |
 | ONE-Lab/LiveVQA-new (HF) | 이미지 VQA(질의응답) 벤치마크 | 해당 없음 |
