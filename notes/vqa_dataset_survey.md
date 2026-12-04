@@ -212,7 +212,7 @@ MOS 데이터셋은 지각 화질 점수(4024)를 맞추는 데만 필요함. �
 
 | 데이터 | 내용 | 받는 방법 |
 |---|---|---|
-| ReTRiEVED (Roma Tre) | 원본 8개, 열화 184개. NETEM+VLC로 패킷 손실·지터·지연·대역폭 제한, MOS 있음 | 공개 SharePoint 링크, 약 1 GB. 바로 받을 수 있는 가장 나은 후보 |
+| ReTRiEVED (Roma Tre) | 원본 8개, 열화 184개. NETEM+VLC로 패킷 손실·지터·지연·대역폭 제한, MOS 있음 | 공개 SharePoint 링크(약 1 GB)가 2026-12-04 확인 시 만료됨. 페이지의 깨진 링크 신고나 연구실 문의(muse.uniroma3.it/contact-us)로 새 링크를 받아야 함 |
 | EPFL-PoliMI | H.264 CIF/4CIF, 패킷 손실률 0.1~10 % | zip이 ZipCrypto 암호화, 비밀번호는 메일로 요청(연구용) |
 | Poly@NYU Packet Loss | QVGA H.264, 프레임 전체 손실 + 프레임 복사 은닉 | RAR 비밀번호를 저자에게 메일로 요청 |
 | LIVE Mobile | 200개, 무선 패킷 손실·프레임 정지 포함(4002.003에도 쓸 수 있음) | 신청서 제출 |

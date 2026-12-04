@@ -100,7 +100,7 @@ EXTRA 13건은 모두 동반 검출이라 타당함.
 
 ## 6. 한계와 남은 과제
 
-- **4001 실제 전송 오류 소재 부족**: utah-527 1건만 확인함. MPTS는 한 프로그램만 분석하므로 다른 프로그램 손상은 4001 대상이 아님. 추가 후보는 ReTRiEVED(공개, 약 1 GB), EPFL-PoliMI·Poly@NYU(메일로 비밀번호 요청), LIVE Mobile(신청서), VQEG HDTV(CDVL 로그인)임. 상세는 [vqa_dataset_survey.md](vqa_dataset_survey.md) 9절.
+- **4001 실제 전송 오류 소재 부족**: utah-527 1건만 확인함. MPTS는 한 프로그램만 분석하므로 다른 프로그램 손상은 4001 대상이 아님. 추가 후보는 ReTRiEVED(공개 링크 만료, 문의 필요), EPFL-PoliMI·Poly@NYU(메일로 비밀번호 요청), LIVE Mobile(신청서), VQEG HDTV(CDVL 로그인)임. 상세는 [vqa_dataset_survey.md](vqa_dataset_survey.md) 9절.
 - **utah 미결 2건**: 473의 "페이로드 0" 103 추정(MPEG-2 zero stuffing 가능성), 527의 4023(top=21) 판정 확인 필요.
 - **Aurora 정답 대조 부족**: Aurora 리포트가 있는 자료는 PDF 2건뿐임.
 - **4022 노출 변화 오검출**: 번개·타임랩스 2건은 현재 방식으로 못 가름.
