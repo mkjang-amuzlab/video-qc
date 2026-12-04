@@ -394,6 +394,15 @@ double block_texture(const Pix& px, int x0, int y0) {
     return (dx + dy) / (2.0 * kMb * (kMb - 1));
 }
 
+// 블록 전체가 Y=U=V≈0(초록 단색)인지. 디코더가 못 받은 CTU를 0으로 남긴 흔적(BSCV QHD_H265)으로, 정상 영상에는
+// 나오지 않는 값(블랙은 U=V=128)이라 시간 조건 없이 컷 프레임에서도 깨짐으로 본다. 첫 0이 아닌 샘플에서 바로 빠짐.
+bool zero_block(const Pix& px, int x0, int y0) {
+    for (int y = y0; y < y0 + kMb; ++y)
+        for (int x = x0; x < x0 + kMb; ++x)
+            if (px(0, x, y) > 2 || px(1, x, y) > 2 || px(2, x, y) > 2) return false;
+    return true;
+}
+
 // 한 프레임의 블록 경계를 계산하고, 조건을 만족하는 블록을 "깨진 블록"으로 표시한 뒤 4방향으로 이어진
 // 블록 묶음 중 가장 큰 것의 면적을 프레임 대비 %로 반환한다.
 // 깨진 블록 조건: 3변 이상이 강한 경계 && 평균 경계 >= kEdgeMin && 경계 >= 비율*(안쪽+2) &&
@@ -425,6 +434,7 @@ double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
                 double e = block_edges(diff, bx * kMb, by * kMb, &in, &sides);
                 hit[b] = sides >= 3 && e >= kEdgeMin && e >= ratio * (in + 2);
             }
+            if (!hit[b]) hit[b] = zero_block(px, bx * kMb, by * kMb);  // skip(컷)이어도 검사
         }
     p.mb_edge.swap(edge);
     p.prev_y.resize(size_t(w) * h);

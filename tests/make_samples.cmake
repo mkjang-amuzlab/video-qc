@@ -145,3 +145,7 @@ sample(clean.mpg -f lavfi -i testsrc=${V}:d=3 ${TONE3} -c:v mpeg2video -b:v 2M -
 sample(macroblock.ts
   -f lavfi -i "color=c=gray:${V}:d=3,drawbox=x=64:y=64:w=16:h=16:c=black:t=fill:enable='eq(n,30)'" ${TONE3}
   -map 0:v -map 1:a ${ENC})
+# 4001: 30번 프레임만 아래 절반이 Y=U=V=0(초록 단색, 디코더가 못 받은 CTU). 장면 변화가 커서 컷으로도 잡힘.
+sample(zerofill.ts
+  -f lavfi -i "testsrc=${V}:d=3,format=yuv420p,geq=lum='if(eq(N,30)*gte(Y,H/2),0,lum(X,Y))':cb='if(eq(N,30)*gte(Y,H/2),0,cb(X,Y))':cr='if(eq(N,30)*gte(Y,H/2),0,cr(X,Y))'" ${TONE3}
+  -map 0:v -map 1:a ${ENC})

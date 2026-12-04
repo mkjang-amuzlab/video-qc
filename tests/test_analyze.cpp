@@ -116,6 +116,9 @@ int main() {
     for (auto* x : {&m, &cb, &ss, &fl, &l, &f})
         if (!x->macroblock.empty()) std::fprintf(stderr, "4001 false positive at %.3f\n", x->macroblock[0].start);
     assert(m.macroblock.empty() && cb.macroblock.empty() && ss.macroblock.empty() && fl.macroblock.empty() && l.macroblock.empty());
+    // 4001: Y=U=V=0 초록 채움(BSCV)은 경계가 없고 컷 프레임이어도 잡힘
+    auto zf = analyze(S("zerofill.ts"), O);
+    assert(zf.macroblock.size() == 1 && near(zf.macroblock[0].start, 1.001));
 
     // 103: 손상 패킷이 보고됨; 101 요약 행
     auto cor = analyze(S("corrupt.ts"), O);
