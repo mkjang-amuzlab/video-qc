@@ -9,7 +9,7 @@
 | 데이터셋 | 비고 |
 |---|---|
 | LIVE-APV | 삭제함(MOS 없음, 아래 참고). 전문 제작 소스 + 압축 열화 |
-| SVT 2022 | 서베이 목록에는 없음. 전문 제작 소스. 3840x2160 50p JPEG2000/ProRes 무손실 4개를 받음(SVT-VIDEO-QUALITY-TEST, smoke_sauna, water_flyover, midnight_sun. 4개 모두 sha256 일치). 2026-12-02 정상 소재 검증: SVT-VIDEO-QUALITY-TEST, smoke_sauna, water_flyover를 1080p H.264(12 Mbps) TS 25초로 잘라 `AMUZ_TRANSCODED`로 돌려 오검출 0건. 같은 소스에서 구간·코덱·비트레이트를 바꾼 추가 4개(smoke_sauna H.264 6M, water_flyover HEVC 8M, SVT-VIDEO-QUALITY-TEST H.264 10M 60초와 HEVC 8M 30초)도 같은 결과로 midnight_sun(H.264 12M 25초, HEVC 8M 30초) 2개까지 총 9개가 무음(6002) 외 검출 없음. SVT-VIDEO-QUALITY-TEST는 원본 오디오가 무음(-91 dB)이라 무음(6002) 검출이 타당함. sha256은 SVT-VIDEO-QUALITY-TEST, smoke_sauna 일치 확인(나머지는 검증 중) |
+| SVT 2022 | 서베이 목록에는 없음. 전문 제작 소스. 3840x2160 50p JPEG2000/ProRes 무손실 5개를 받음(SVT-VIDEO-QUALITY-TEST와 SDR 4개 smoke_sauna, water_flyover, midnight_sun, forest_lake. 5개 모두 sha256 일치. natural_complexity는 2026-12-04 받는 중). 2026-12-02 정상 소재 검증: SVT-VIDEO-QUALITY-TEST, smoke_sauna, water_flyover를 1080p H.264(12 Mbps) TS 25초로 잘라 `AMUZ_TRANSCODED`로 돌려 오검출 0건. 같은 소스에서 구간·코덱·비트레이트를 바꾼 추가 4개(smoke_sauna H.264 6M, water_flyover HEVC 8M, SVT-VIDEO-QUALITY-TEST H.264 10M 60초와 HEVC 8M 30초)도 같은 결과로 midnight_sun(H.264 12M 25초, HEVC 8M 30초) 2개, 2026-12-04 forest_lake(H.264 12M 25초, HEVC 8M 30초) 2개까지 총 11개가 무음(6002) 외 검출 없음. SVT-VIDEO-QUALITY-TEST는 원본 오디오가 무음(-91 dB)이라 무음(6002) 검출이 타당함. forest_lake는 원본에 오디오가 없어 6001·6002가 N/A임 |
 | VQEG HDTV 3 | 서베이 목록에는 없음. 방송 HD + 압축·전송 오류 |
 
 세 데이터셋 모두 방송 소재와 성격이 가까워서 1순위 평가 세트로 씀.
