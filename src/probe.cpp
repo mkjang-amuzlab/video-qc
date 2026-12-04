@@ -120,7 +120,8 @@ void ts_diag(const std::string& path, long long size, ProbeResult& r) {
             continue;
         }
         ++present;
-        if (e.scrambled) {
+        // 절반 이상일 때만 스크램블로 봄. 수신 오류 녹화본은 비트 오류로 scrambling 비트가 0~1 % 켜짐(utah-479)
+        if (e.scrambled * 2 >= e.packets) {
             ++scrambled;
             r.findings.push_back({"D14", "스크램블 ES (PID " + hex(e.pid) + ", " + std::to_string(e.scrambled * 100 / e.packets) + " % 패킷)", -1, A::Partial});
         }
@@ -330,7 +331,12 @@ void mp4_diag(const std::string& path, long long size, ProbeResult& r) {
 // (= 쓸 수 있는 스트림이 하나도 없음)이면 모든 finding을 Stop으로 승격한다.
 void decode_diag(const std::string& path, ProbeResult& r) {
     AVFormatContext* fc = nullptr;
-    if (avformat_open_input(&fc, path.c_str(), nullptr, nullptr) < 0) {
+    AVDictionary* opt = nullptr;
+    av_dict_set(&opt, "probesize", "50000000", 0);  // 손상 TS: 기본 5 MB로는 시퀀스 헤더를 못 찾음 (analyze.cpp와 같은 값)
+    av_dict_set(&opt, "analyzeduration", "20000000", 0);  // 20 s
+    int oe = avformat_open_input(&fc, path.c_str(), nullptr, &opt);
+    av_dict_free(&opt);
+    if (oe < 0) {
         r.findings.push_back({"D62", "libav가 파일을 열지 못함", -1, A::Stop});
         return;
     }

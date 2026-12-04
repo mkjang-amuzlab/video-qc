@@ -41,6 +41,8 @@ int main() {
     assert(judge(sg.freeze, T.freeze_s, sg.duration).size() == 1);
     auto sc = analyze(S("still_cut.ts"), T);
     assert(sc.freeze.size() >= 2 && judge(sc.freeze, T.freeze_s, sc.duration).empty());
+    auto pd = analyze(S("pulldown.ts"), T);  // 반복 프레임 조각을 이어 붙이면 안 됨 (Meridian 4K60 오검출)
+    assert(judge(pd.freeze, T.freeze_s, pd.duration).empty());
 
     auto f = analyze(S("freeze_eof.ts"), O);
     auto fi = judge(f.freeze, O.freeze_s, f.duration);

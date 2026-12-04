@@ -231,6 +231,10 @@ int main() {
         if (pid(scr, i) == 0x100 || pid(scr, i) == 0x101) scr[i * 188 + 3] |= 0x80;
     auto p14 = probe(save("scrambled.ts", scr));
     assert(has(p14, "D14") && p14.stop());
+    Bytes flip = ts;  // 비트 오류로 일부 패킷만 scrambling 비트가 켜짐: 스크램블 아님
+    for (size_t i = 0; i < flip.size() / 188; i += 50)
+        if (pid(flip, i) == 0x100 || pid(flip, i) == 0x101) flip[i * 188 + 3] |= 0x80;
+    assert(!has(probe(save("bitflip.ts", flip)), "D14"));
 
     auto p10 = probe(S("corrupt.ts"));
     assert(has(p10, "D10") && !p10.stop());

@@ -59,6 +59,9 @@ sample(still_cut.ts
   -f lavfi -i color=0x404040:${V}:d=1.5,noise=alls=40:all_seed=2
   -filter_complex [0:v][1:v]concat=n=2:v=1:a=0[v] -map [v] -an -g 12 ${ENC})
 
+# 24p를 59.94p로 올린 움직이는 화면: 같은 프레임이 2~3장씩 반복됨(1~2프레임 정지가 간격 0으로 이어짐) -> 프리즈 아님.
+sample(pulldown.ts -f lavfi -i testsrc=s=320x240:r=24000/1001:d=4,fps=60000/1001 -an ${ENC})
+
 sample(video_only.ts -f lavfi -i testsrc=${V}:d=3 -an ${ENC})
 
 # 오디오: -20 dBFS 1 kHz 사인파, 명시된 구간은 디지털 무음 (aevalsrc, 채널당 표현식 1개).

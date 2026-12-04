@@ -80,6 +80,7 @@ struct Pipe {
     // 아직 닫히지 않은(시작만 본) 구간의 시작 시각(초). black/freeze/colorbar/macroblock은 비디오용.
     // silence_open은 채널별. 끝이 오면 구간으로 확정하고, EOF까지 열려 있으면 end=kOpen으로 내보낸다.
     std::optional<double> black_open, freeze_open, colorbar_open, mb_open;
+    double freeze_piece_start = 0, freeze_piece_len = 0;  // 병합 전 freezedetect 조각 하나의 시작과 직전 조각 길이
     std::map<int, double> silence_open;  // 채널(이 스트림 내) -> 시작 시각
     // 이 오디오 스트림의 첫 채널이 리포트에서 갖는 번호(여러 스트림에 걸쳐 채널을 연속 번호로 매김).
     int ch_offset = 0;                   // 이 오디오 스트림의 첫 리포트 채널
@@ -556,16 +557,21 @@ void collect(Pipe& p, const AVFrame* f, double start, Detections& d) {
     const char* fs = meta(f, "lavfi.freezedetect.freeze_start");
     const char* fe = meta(f, "lavfi.freezedetect.freeze_end");
     if (fe && !fs && p.freeze_open) {
-        d.freeze.push_back({*p.freeze_open, num(fe, start)});
+        double e = num(fe, start);
+        d.freeze.push_back({*p.freeze_open, e});
+        p.freeze_piece_len = e - p.freeze_piece_start;
         p.freeze_open.reset();
     } else if (fs && !fe && !p.freeze_open) {
-        p.freeze_open = num(fs, start);
+        p.freeze_open = p.freeze_piece_start = num(fs, start);
         // 인코딩된 정지 화면은 GOP마다 I-frame이 다시 코딩되며 1~몇 프레임만 차이가 -40dB 근처로 튀어 구간이 끊긴다
         // (실측: 1080i25 16 Mbps에서 0.48 s마다 끊김, 간격 0~0.2 s). 직전 구간과 kFreezeGapS 이내이고 그 사이에
         // 장면 컷(scdet)이 없으면 이어 붙인다. 컷이 있으면 서로 다른 정지 화면이므로 합치지 않는다.
         // ponytail: 간격은 고정값, 저비트레이트·다른 인코더 실소재로 재보정할 것.
-        constexpr double kFreezeGapS = 0.25;
-        if (!d.freeze.empty() && *p.freeze_open - d.freeze.back().end <= kFreezeGapS &&
+        // 직전 조각 자체가 kFreezePieceS 이상일 때만 이음: 텔레시네(24p->59.94p) 반복 프레임은 1~2프레임 조각이
+        // 간격 0으로 계속 이어져, 이어 붙이면 움직이는 화면이 긴 프리즈가 됨(Meridian 4K60).
+        constexpr double kFreezeGapS = 0.25, kFreezePieceS = 0.15;
+        if (!d.freeze.empty() && p.freeze_piece_len >= kFreezePieceS &&
+            *p.freeze_open - d.freeze.back().end <= kFreezeGapS &&
             (d.cuts.empty() || d.cuts.back().t < d.freeze.back().end - 1e-3)) {
             p.freeze_open = d.freeze.back().start;
             d.freeze.pop_back();
@@ -733,8 +739,12 @@ void describe(const AVFormatContext* fc, Detections& d) {
 // 모든 시각은 초, 파일을 열 수 없으면 예외.
 Detections analyze(const std::string& path, const Template& t) {
     AVFormatContext* raw = nullptr;
-    if (int e = avformat_open_input(&raw, path.c_str(), nullptr, nullptr); e < 0)
-        throw std::runtime_error(path + ": " + av_err(e));
+    AVDictionary* opt = nullptr;
+    av_dict_set(&opt, "probesize", "50000000", 0);  // 손상 TS: 기본 5 MB로는 시퀀스 헤더를 못 찾음 (probe.cpp와 같은 값)
+    av_dict_set(&opt, "analyzeduration", "20000000", 0);  // 20 s
+    int oe = avformat_open_input(&raw, path.c_str(), nullptr, &opt);
+    av_dict_free(&opt);
+    if (oe < 0) throw std::runtime_error(path + ": " + av_err(oe));
     std::unique_ptr<AVFormatContext, void (*)(AVFormatContext*)> fmtc(raw, [](AVFormatContext* c) {
         avformat_close_input(&c);
     });
@@ -777,8 +787,17 @@ Detections analyze(const std::string& path, const Template& t) {
     // 오디오 스트림마다 Pipe를 만든다. 채널 번호는 스트림에 걸쳐 이어서 매긴다(ch_offset = 이전까지의 채널 수).
     // 모든 오디오 스트림 (MXF는 채널마다 모노 트랙이 하나인 경우가 많음); 채널은 스트림에 걸쳐 번호가 매겨진다.
     // ponytail: 오프셋은 헤더 레이아웃에서 구함; 나중에 채널이 늘어나는 스트림은 다음 스트림과 겹친다.
+    // MPTS: 비디오와 같은 프로그램의 오디오만 씀. 프로그램마다 시계가 달라 다른 프로그램 오디오가
+    // duration을 늘리고(열린 프리즈 구간이 그만큼 길어짐) 시각을 음수로 만든다.
+    const AVProgram* prog = vi >= 0 ? av_find_program_from_stream(fmtc.get(), nullptr, vi) : nullptr;
+    auto in_prog = [&](unsigned s) {
+        if (!prog) return true;
+        for (unsigned k = 0; k < prog->nb_stream_indexes; ++k)
+            if (prog->stream_index[k] == s) return true;
+        return false;
+    };
     for (unsigned ai = 0; ai < fmtc->nb_streams; ++ai) {
-        if (fmtc->streams[ai]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
+        if (fmtc->streams[ai]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO || !in_prog(ai)) continue;
         auto p = std::make_unique<Pipe>();
         p->st = fmtc->streams[ai];
         // 오디오 필터 그래프: asplit으로 두 가지로 나눈다.
