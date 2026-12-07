@@ -14,6 +14,7 @@
 //
 // 종료 코드: 0 = 리포트 작성 완료(검출된 오류가 있어도 0), 2 = 사용법/입출력/분석 예외 오류, 3 = 미지원 포맷.
 // 시간 단위는 별도 언급이 없으면 초(seconds)이다.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -156,6 +157,13 @@ int main(int argc, char** argv) {
     // errors(103): 디코드 에러 1건당 시점 t의 점 인스턴스(start==end), pos=바이트 오프셋, note="<확정|추정|위치 미확인> <메시지>"
     // clips(6001): 클리핑 구간. kOpen이면 파일 끝으로 닫고, 원인(같은 값 연속 등)을 note에 한글로 표기
     std::vector<Instance> errors, clips;
+    // 4002.003: freeze_s 초과 프리즈 + 움직이는 화면 속 짧은 프레임 반복(길이 기준 없음, 무음 옵션 무시)
+    auto freezes = judge(freeze, t->freeze_s, end);
+    const size_t nlong = freezes.size();
+    for (auto& s : d.short_freeze)  // 긴 프리즈와 겹치면 중복이므로 생략
+        if (std::none_of(freezes.begin(), freezes.begin() + nlong, [&](auto& f) { return f.start < s.end && s.start < f.end; }))
+            freezes.push_back({s.start, s.end, -1, -1, "짧은 프리즈(프레임 반복)"});
+    std::sort(freezes.begin(), freezes.end(), [](auto& a, auto& b) { return a.start < b.start; });
     for (auto& e : d.decode_errors) errors.push_back({e.t, e.t, -1, e.pos, e.where + " " + e.msg});
     // 디코더가 정상 스트림으로 읽어 보고하지 않는 손상(TS 페이로드가 연속 0)도 103 추정으로 표시
     for (auto e : ts.zero_payload) errors.push_back((e.note = "추정 " + e.note, e));
@@ -167,7 +175,7 @@ int main(int argc, char** argv) {
     //   103      Decode Error   : 판정 없이 전부 표시
     //   4001.001 Macroblocking  : 임계 0초 -> 검출된 구간 전부(면적 기준 mb_area_pct는 analyze 단계에서 적용)
     //   4002.001 Black          : black_s 초과 지속 (옵션 시 무음과의 교집합)
-    //   4002.003 Freeze         : freeze_s 초과 지속 (옵션 시 무음과의 교집합)
+    //   4002.003 Freeze         : freeze_s 초과 지속 (옵션 시 무음과의 교집합) + 짧은 프리즈(analyze의 short_freeze)
     //   4012     Colour Bar     : 임계 0초 -> 검출된 구간 전부
     //   4022     Short Scene    : 컷 간격이 short_scene_frames(프레임) 이하(플래시 제외)
     //   4023     Picture Not Centered : 여백 좌우/상하 차이가 center_tol(가로/세로 비율) 초과
@@ -178,7 +186,7 @@ int main(int argc, char** argv) {
         make_item("103", "Decode Error", errors),
         make_item("4001.001", "Macroblocking", judge(d.macroblock, 0, end)),
         make_item("4002.001", "Black", judge(black, t->black_s, end)),
-        make_item("4002.003", "Freeze", judge(freeze, t->freeze_s, end)),
+        make_item("4002.003", "Freeze", freezes),
         make_item("4012", "Colour Bar", judge(d.colorbar, 0, end)),
         make_item("4022", "Short Scene", short_scenes(d.cuts, d.fps, t->short_scene_frames)),
         make_item("4023", "Picture Not Centered", not_centered(d, t->center_tol)),

@@ -143,7 +143,7 @@ std::string rule_text(const ItemResult& it, const Template& t) {
     const std::string& id = it.id;
     auto with = [](bool on) { return on ? std::string(" (무음 동반 구간만)") : std::string(); };
     if (id == "4002.001") return fmt("연속 블랙 구간이 템플릿 기준 %g s를 초과함", t.black_s) + with(t.black_with_silence);
-    if (id == "4002.003") return fmt("연속 프리즈 구간이 템플릿 기준 %g s를 초과함", t.freeze_s) + with(t.freeze_with_silence);
+    if (id == "4002.003") return fmt("연속 프리즈 구간이 템플릿 기준 %g s를 초과함", t.freeze_s) + with(t.freeze_with_silence) + ", 또는 움직이는 화면 속 짧은 프레임 반복(길이 무관)";
     if (id == "6002") return fmt("오디오 레벨이 무음 기준 %g dB 이하인 구간이 ", t.silence_db) + fmt("%g s를 초과함", t.silence_s);
     if (id == "6001") return fmt("%g dBFS 이상 샘플이 ", t.clip_dbfs) + std::to_string(t.clip_samples) + "개 이상 연속됨";
     if (id == "4001.001") return fmt("깨진 블록 영역이 화면의 %g%% 이상임", t.mb_area_pct);
@@ -372,7 +372,7 @@ std::string to_html(const std::string& file, const Template& t, const Detections
          esc(t.name) + "</p><p><b>QC Tests</b></p>" +
          "<p><b>[4001.001] Macroblocking</b> : Max % of frame: " + fmt("%g%%", t.mb_area_pct) + "</p>" +
          "<p><b>[4002.001] Black</b> : " + fmt("Max %g s", t.black_s) + (t.black_with_silence ? " [Audio silence must be present]" : "") + "</p>" +
-         "<p><b>[4002.003] Freeze</b> : " + fmt("Max %g s", t.freeze_s) + (t.freeze_with_silence ? " [Audio silence must be present]" : "") + "</p>" +
+         "<p><b>[4002.003] Freeze</b> : " + fmt("Max %g s", t.freeze_s) + (t.freeze_with_silence ? " [Audio silence must be present]" : "") + " / short frame repeats in motion" + "</p>" +
          "<p><b>[4022] Short Scene</b> : " + std::to_string(t.short_scene_frames) + " frames</p>" +
          "<p><b>[4023] Picture Not Centered</b> : " + fmt("tolerance %g%%", t.center_tol * 100) + "</p>" +
          "<p><b>[4024] Perceptual Video Quality</b> : Quality Score: 3 Error when more than: 5 % For a minimum duration of: 10 Seconds</p>" +

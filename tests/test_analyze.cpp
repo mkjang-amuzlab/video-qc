@@ -44,6 +44,13 @@ int main() {
     auto pd = analyze(S("pulldown.ts"), T);  // 반복 프레임 조각을 이어 붙이면 안 됨 (Meridian 4K60 오검출)
     assert(judge(pd.freeze, T.freeze_s, pd.duration).empty());
 
+    auto sf = analyze(S("shortfreeze.mkv"), T);  // 움직이는 화면 속 1프레임 반복 1회
+    assert(sf.short_freeze.size() == 1 && near(sf.short_freeze[0].start, 46 / 29.97, 0.04));
+    auto st = analyze(S("stutter.mkv"), T);  // 3프레임 간격 반복 2회 -> 한 구간
+    assert(st.short_freeze.size() == 1 && near(st.short_freeze[0].start, 46 / 29.97, 0.04) && near(st.short_freeze[0].end, 51 / 29.97, 0.04));
+    assert(analyze(S("telecine30.mkv"), T).short_freeze.empty());  // 주기적 반복(텔레시네), 3 s 넘게 계속됨
+    assert(sg.short_freeze.empty() && pd.short_freeze.empty());   // 정지 화면, 24p->59.94p
+
     auto f = analyze(S("freeze_eof.ts"), O);
     auto fi = judge(f.freeze, O.freeze_s, f.duration);
     assert(fi.size() == 1 && near(fi[0].start, 2.0) && near(fi[0].end, f.duration));

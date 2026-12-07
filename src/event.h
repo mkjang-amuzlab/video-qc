@@ -40,6 +40,8 @@ struct DecodeError { double t; long long pos; std::string where, msg; };
 struct Detections {
     // 구간형 검출: black(4002.001), freeze(4002.003), silence(6002, 채널별), colorbar(4012), macroblock(4001)
     std::vector<Interval> black, freeze, silence, colorbar, macroblock;
+    // 움직이는 화면 속 고립된 짧은 프레임 반복(패킷 손실 은닉 등). 4002.003에 길이 기준 없이 추가됨.
+    std::vector<Interval> short_freeze;
     // cuts: 장면 컷 목록(4022 Short Scene 입력), clips: 오디오 클리핑(6001), decode_errors: 디코드 에러(103)
     std::vector<Cut> cuts;
     std::vector<Clip> clips;

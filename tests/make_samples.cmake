@@ -62,6 +62,15 @@ sample(still_cut.ts
 # 24p를 59.94p로 올린 움직이는 화면: 같은 프레임이 2~3장씩 반복됨(1~2프레임 정지가 간격 0으로 이어짐) -> 프리즈 아님.
 sample(pulldown.ts -f lavfi -i testsrc=s=320x240:r=24000/1001:d=4,fps=60000/1001 -an ${ENC})
 
+# 시간 노이즈(매 프레임 바뀌는 화면)에서 45번 프레임을 한 번 더 표시: 고립된 1프레임 반복 = 짧은 프리즈.
+# 노이즈는 손실 인코딩하면 반복 프레임도 달라지므로 무손실(ffv1) 160x120으로 만듦.
+set(LL -an -c:v ffv1 -pix_fmt yuv420p -f matroska)
+sample(shortfreeze.mkv -f lavfi -i color=gray:s=160x120:r=30000/1001:d=3,noise=alls=40:allf=t,loop=loop=1:size=1:start=45 ${LL})
+# 같은 노이즈 5 s를 24p -> 29.97p로: 5프레임마다 1프레임 반복(주기적) -> 짧은 프리즈 아님.
+# 45번과 3프레임 뒤에 1프레임씩 반복: 가까운 반복은 한 구간(끊김)으로 묶임.
+sample(stutter.mkv -f lavfi -i color=gray:s=160x120:r=30000/1001:d=3,noise=alls=40:allf=t,loop=loop=1:size=1:start=45,loop=loop=1:size=1:start=49 ${LL})
+sample(telecine30.mkv -f lavfi -i color=gray:s=160x120:r=24000/1001:d=5,noise=alls=40:allf=t,fps=30000/1001 ${LL})
+
 sample(video_only.ts -f lavfi -i testsrc=${V}:d=3 -an ${ENC})
 
 # 오디오: -20 dBFS 1 kHz 사인파, 명시된 구간은 디지털 무음 (aevalsrc, 채널당 표현식 1개).

@@ -93,6 +93,14 @@ struct Pipe {
     int prev_diff = 0, inner = 0;  // 4022: 직전 프레임의 변화량, 마지막 컷 이후 최대 변화량
     bool post_pending = false;     // 4022: 다음 프레임 변화량을 d.cuts.back().post에 채울 차례
     bool dark_pending = false;     // 4022: d.cuts.back()이 어두운 화면 기준으로 받은 컷(다음 프레임이 안정해야 확정)
+    // 짧은 프리즈: 직전 프레임 32x32 루마 샘플, 직전 두 프레임의 움직임, 진행 중인 반복 run, 확정 대기 후보
+    std::array<uint8_t, 1024> prev_s{};
+    double mot1 = 0, mot2 = 0;
+    int rep_run = 0;
+    double rep_start = 0, rep_pre = 0, rep_min = 0;  // run 시작 시각, 직전 두 프레임 움직임, run 안 최소 mot
+    long rep_last = -1000000;  // 마지막 반복 프레임 번호
+    struct Cand { double start, end; long end_frame; double post1; };
+    std::optional<Cand> cand;
     double ysum = 0, usum = 0, vsum = 0;
     long frames = 0;
     int depth = 8;
@@ -457,6 +465,54 @@ double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
     return 100.0 * best * kMb * kMb / (double(w) * h);
 }
 
+// 짧은 프리즈(4002.003 보조): 패킷 손실을 프레임 반복으로 은닉하면 움직이는 화면 속에 1~몇 프레임이 직전 프레임과
+// 똑같이 나옴(VQEG HDTV 3 실측: 블록 깨짐 없이 반복만 남아 4001로 못 잡음). 32x32 루마 샘플의 평균 절대 차이(mot)로
+//  반복 = mot < kRepMot, 움직임 = mot >= kMoveMot. 반복 run의 최소 mot는 앞뒤 움직임의 kExact 배 이하여야 함.
+// 반복 run이 (1) 앞 kIsoFrames 안에 다른 반복이 없고 직전 두 프레임이 움직이며 (2) 직후 두 프레임이 움직일 때 후보.
+// 후보 뒤 kIsoFrames 안의 반복 run(kMaxJoinRun 이하, 직후 프레임이 움직임)은 같은 구간으로 이어 붙임(손실 구간의 연속 은닉 = 끊김).
+// 반복 없이 kIsoFrames가 지나면 확정, 구간이 kMaxClusterS를 넘으면 버림.
+// (1)과 길이 상한은 텔레시네(24p->30p는 5프레임마다, ->60p는 2~3프레임마다 반복)와 저프레임 애니메이션처럼
+// 계속되는 주기적 반복 제외, 움직임 조건은 정지 화면에서 인코더가 같은 프레임을 내는 경우 제외.
+// 반복 run 바로 앞(직전 프레임)이나 바로 뒤(직후 프레임)가 장면 컷이면 편집 중복으로 보고 제외.
+// ponytail: 샘플 격자는 전체 화면 1024점. 일부 슬라이스만 반복되는 은닉은 mot가 커서 놓침.
+//           원본 자체가 주기적 반복(텔레시네)인 콘텐츠 속 손실 반복은 구분 못 함(HD3 src04).
+void short_freeze(Pipe& p, const Pix& px, int w, int h, double t, Detections& d) {
+    constexpr double kRepMot = 0.25, kMoveMot = 0.75, kMaxClusterS = 3.0;
+    constexpr double kExact = 0.02;  // 반복 run의 최소 mot <= kExact x 주변 움직임: 거의 같은 프레임(저속 팬·속도 변화) 제외
+    constexpr int kIsoFrames = 10, kMaxJoinRun = 8;  // 이어 붙이는 run 길이 상한(HD3 끊김 최대 6, 정지 화면 GOP 펄스 사이 run은 더 김)
+    // 장면 컷: 이웃 프레임보다 훨씬 큰 변화. 컷 바로 앞뒤 프레임 중복은 편집 결과(PlanetEarth 실측)라 제외.
+    auto cut = [](double a, double nb) { return a > 8 && a > 4 * nb; };
+    std::array<uint8_t, 1024> s;
+    double mot = 0;
+    int sh = p.depth - 8;
+    for (int j = 0; j < 32; ++j)
+        for (int i = 0; i < 32; ++i) {
+            int v = px(0, i * w / 32 + w / 64, j * h / 32 + h / 64) >> sh;
+            s[j * 32 + i] = uint8_t(v);
+            mot += std::abs(v - p.prev_s[j * 32 + i]);
+        }
+    long k = p.frames;
+    mot = k ? mot / 1024 : 0;  // 첫 프레임은 비교 대상 없음: 움직임으로 치지 않음
+    bool rep = k > 0 && mot < kRepMot;
+    if (p.cand) {
+        auto& c = *p.cand;
+        if (rep ? t - c.start > kMaxClusterS : k == c.end_frame + 1 && (mot < kMoveMot || cut(c.post1, mot)))
+            p.cand.reset();  // 계속되는 반복, 직후 정지 또는 반복 직후 컷
+        else if (!rep && !p.rep_run && k >= c.end_frame + kIsoFrames) d.short_freeze.push_back({c.start, c.end}), p.cand.reset();
+    }
+    if (rep) {
+        if (!p.rep_run) p.rep_start = t, p.rep_pre = k - p.rep_last > kIsoFrames && !cut(p.mot1, p.mot2) ? std::min(p.mot1, p.mot2) : 0, p.rep_min = mot;
+        ++p.rep_run, p.rep_last = k, p.rep_min = std::min(p.rep_min, mot);
+    } else if (p.rep_run) {
+        if (p.cand) {  // 후보 뒤 kIsoFrames 안의 run(취소되지 않았으면): 이어 붙이거나 직후 정지면 버림
+            if (mot >= kMoveMot && p.rep_run <= kMaxJoinRun && p.rep_min <= kExact * mot) p.cand->end = t, p.cand->end_frame = k, p.cand->post1 = mot;
+            else p.cand.reset();
+        } else if (p.rep_pre >= kMoveMot && mot >= kMoveMot && p.rep_min <= kExact * std::min(p.rep_pre, mot)) p.cand = Pipe::Cand{p.rep_start, t, k, mot};
+        p.rep_run = 0;
+    }
+    p.prev_s = s, p.mot2 = p.mot1, p.mot1 = mot;
+}
+
 // 비디오 프레임 한 장의 픽셀 검사: 썸네일/컷 기록, 컬러바, 매크로블로킹, 액티브 픽처.
 // 컬러바/매크로블로킹은 상태가 바뀌는 시점에 구간을 열고(open) 닫는다(close). 지원하지 않는 픽셀 포맷은 건너뜀.
 // t는 필터 출력 time_base 기준 PTS를 초로 환산하고 start를 뺀 값.
@@ -496,6 +552,7 @@ void inspect_video(Pipe& p, const AVFrame* f, double start, Detections& d) {
     }
     p.prev_diff = diff;
     p.prev_thumb = th;
+    short_freeze(p, px, w, h, t, d);
     ++p.frames;
 
     bool bar = colorbar(px, w, h);
@@ -865,6 +922,8 @@ Detections analyze(const std::string& path, const Template& t) {
         filter(*p, nullptr, out.get(), start, d);
         if (p->black_open) d.black.push_back({*p->black_open, kOpen});
         if (p->freeze_open) d.freeze.push_back({*p->freeze_open, kOpen});
+        // 짧은 프리즈 후보: 직후 두 프레임까지 움직였으면 파일 끝이 kIsoFrames 전이어도 인정
+        if (p->cand && p->frames > p->cand->end_frame + 1) d.short_freeze.push_back({p->cand->start, p->cand->end});
         if (p->colorbar_open) d.colorbar.push_back({*p->colorbar_open, kOpen});
         if (p->mb_open) d.macroblock.push_back({*p->mb_open, kOpen});
         for (auto& [ch, s] : p->silence_open) d.silence.push_back({s, kOpen, ch + p->ch_offset});
