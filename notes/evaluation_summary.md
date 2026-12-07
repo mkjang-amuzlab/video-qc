@@ -16,8 +16,30 @@
 | 단위 테스트 | 320×240 합성 샘플, ctest 6개 | 규칙 엔진·검출기 회귀 확인 |
 | 생성 실소재 | Xiph 1080p 원본을 1080i 방송형 TS 등으로 인코딩 후 손상 삽입, 75개(정상 `clean_*` 6개 포함), 정답 `labels.json` | 항목별 recall과 동반 검출 확인 |
 | 정상 소재 | Xiph 원본 5개, SVT 2022 TS 11개(원본 5종, H.264/HEVC, 6~12 Mbps) | 오검출 확인 |
-| 공개 데이터 | FATE 91개, EBU loudness v05, SBD(PlanetEarth 11편 등) | 실제 자료로 판정 타당성 확인 |
+| 공개 데이터 | FATE 91개, EBU loudness v05, SBD(PlanetEarth 11편 등), BSCV(QHD H.265 12클립, H.264 test 661클립) | 실제 자료로 판정 타당성 확인 |
 | 보유 실소재 | ATSC 지상파 녹화 TS 3개(utah-473/479/527, 앞 10 MiB, MPTS), Netflix Open Content 2개(Meridian 4K59.94 12분, Sparks 4K59.94 4분) | 실제 수신 오류·4K 정상 소재 확인 (2026-12-04) |
+
+### 항목별 테스트셋
+
+단위 테스트는 [tests/make_samples.cmake](../tests/make_samples.cmake)의 합성 샘플, 생성 실소재는 `T:\mkjang\dataset\VQA_QC\generated`(정답 `labels.json`)임. (정상)은 검출하지 않아야 하는 오검출 확인용 샘플임.
+
+| 항목 | 단위 테스트 | 생성 실소재 | 공개·보유 데이터 |
+|---|---|---|---|
+| 4002.001 블랙 | black5, black3, black_noisy, logo | black_2s, black_noisy, black_near_y16(정상), black_with_silence | PlanetEarth(정답 없음, 어두운 소재 확인) |
+| 4002.003 프리즈 | freeze_eof, freeze2f, still_gop, still_cut, motion, pulldown | freeze_3s, freeze_2.0s, freeze_3s_2M/1M, freeze_2.5s_2M, freeze_0.5s(정상) | Netflix Meridian·Sparks(텔레시네 정상 소재) |
+| 4012 컬러바 | smptebars, smptehdbars, ebubars10 | colorbar_smptehd_head, colorbar_ebu_mid | 없음 |
+| 4023 중앙 정렬 | offcenter | offcenter_pillar, letterbox_center(정상) | utah-527 |
+| 4022 짧은 장면 | short_scene, short_dark, flash | short{2,4,8}_{0..4} 15개, 어두운 dark{15,30,50}_short{4,8}_{0..2} 18개 | SBD PlanetEarth 11편 |
+| 4001.001 매크로블로킹 | macroblock, zerofill | ts_video_zero, ts_video_drop | utah-479/527, BSCV QHD 12클립(원본 12개 포함), BSCV H.264 661클립 |
+| 103 디코딩 오류 | corrupt, test_container(페이로드 0) | ts_video_zero, ts_video_drop, 잘림 3종 | FATE 91개, utah 3개 |
+| 102 / 102-D 컨테이너 | clean.mp4/mxf/mpg | trunc_ts_70, trunc_mp4_nomoov, trunc_mxf_80 | FATE 91개 |
+| 101 라우드니스 | black5 | 전체 | EBU loudness v05 |
+| 6001 클리핑 | clip.wav | clip_pcm | EBU 세트(True Peak) |
+| 6002 무음 | silence7, silence_left, silence_eof, two_audio, layout_change | silence_3s, silence_left_3s, black_with_silence | 없음 |
+| 300.1.x TS 구조 | test_container, pat1s | ts_sync_loss, ts_sync_error, ts_pat_gap, ts_cc_error, ts_pmt_gap, ts_pid_gap | utah 3개 |
+| 300.2.x TEI·CRC·PCR·PTS | test_container, pcr200, cbr | ts_tei, ts_pat_crc, ts_pcr_gap, ts_pcr_jitter, ts_pts_gap | utah 3개 |
+| 300.3.x PTS/DTS·시작 지연 | test_container | ts_dts_after_pts, ts_dts_back, ts_late_start | 없음 |
+| 오검출 확인(정상 소재) | motion, bframes 등 | clean 6개 | Xiph 5개, SVT 2022 11개, Netflix 2개 |
 
 채점은 `tools/check_labels.py`로 함. 상태가 ERROR이고 정답 구간 ±0.5 s와 겹치면 HIT, 정답에 없는 검출은 EXTRA, 경계값 라벨은 `MISS?`로 집계에서 뺌.
 
