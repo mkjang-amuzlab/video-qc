@@ -49,6 +49,10 @@ int main() {
     auto st = analyze(S("stutter.mkv"), T);  // 3프레임 간격 반복 2회 -> 한 구간
     assert(st.short_freeze.size() == 1 && near(st.short_freeze[0].start, 46 / 29.97, 0.04) && near(st.short_freeze[0].end, 51 / 29.97, 0.04));
     assert(analyze(S("telecine30.mkv"), T).short_freeze.empty());  // 주기적 반복(텔레시네), 3 s 넘게 계속됨
+    auto tl = analyze(S("telecine_loss.mkv"), T);  // 주기 반복 속 위상 밖 반복만 검출
+    assert(tl.short_freeze.size() == 1 && near(tl.short_freeze[0].start, 125 / 29.97, 0.04));
+    auto cr = analyze(S("cutrep.mkv"), T);  // 컷 직후 1프레임 반복
+    assert(cr.short_freeze.size() == 1 && near(cr.short_freeze[0].start, 47 / 29.97, 0.04));
     assert(sg.short_freeze.empty() && pd.short_freeze.empty());   // 정지 화면, 24p->59.94p
 
     auto f = analyze(S("freeze_eof.ts"), O);

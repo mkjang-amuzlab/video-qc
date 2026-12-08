@@ -98,7 +98,11 @@ struct Pipe {
     double mot1 = 0, mot2 = 0;
     int rep_run = 0;
     double rep_start = 0, rep_pre = 0, rep_min = 0;  // run 시작 시각, 직전 두 프레임 움직임, run 안 최소 mot
-    long rep_last = -1000000;  // 마지막 반복 프레임 번호
+    long rep_last = -1000000;  // 마지막 반복 프레임 번호(주기 반복 제외)
+    bool rep_cut = false, rep_tele = false;  // 진행 중 run이 컷 직후 시작 / 주기(텔레시네) 위상에 맞음
+    long last_start = -1000000, last_gap = 0, tele_anchor = 0;  // 직전 run 시작 프레임과 그 간격, 주기 위상 기준 프레임
+    double streak_t = 0;                                         // 같은 간격 반복이 시작된 시각
+    int streak = 0, tele_period = 0;                             // 같은 간격이 이어진 횟수, 학습한 주기(0 = 없음)
     struct Cand { double start, end; long end_frame; double post1; };
     std::optional<Cand> cand;
     double ysum = 0, usum = 0, vsum = 0;
@@ -473,12 +477,17 @@ double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
 // 반복 없이 kIsoFrames가 지나면 확정, 구간이 kMaxClusterS를 넘으면 버림.
 // (1)과 길이 상한은 텔레시네(24p->30p는 5프레임마다, ->60p는 2~3프레임마다 반복)와 저프레임 애니메이션처럼
 // 계속되는 주기적 반복 제외, 움직임 조건은 정지 화면에서 인코더가 같은 프레임을 내는 경우 제외.
-// 반복 run 바로 앞(직전 프레임)이나 바로 뒤(직후 프레임)가 장면 컷이면 편집 중복으로 보고 제외.
+// 반복 run 바로 뒤(직후 프레임)가 장면 컷이면 편집 중복으로 보고 제외. 바로 앞이 컷이면 컷 앞 움직임을 기준으로
+// 1~kMaxCutRun 프레임까지만 인정(컷 직후 첫 프레임 반복). 더 긴 컷 직후 반복은 편집 중복(PlanetEarth)이라 제외.
+// 텔레시네: 같은 간격(2~kMaxPeriod)의 반복이 kMaxClusterS 넘게 이어지면 그 간격을 주기로 학습하고, 위상에 맞는 반복은 무시,
+// 위상 밖 반복만 위 규칙으로 판정함.
 // ponytail: 샘플 격자는 전체 화면 1024점. 일부 슬라이스만 반복되는 은닉은 mot가 커서 놓침.
-//           원본 자체가 주기적 반복(텔레시네)인 콘텐츠 속 손실 반복은 구분 못 함(HD3 src04).
+//           주기 학습에 3 s가 필요해 그 전의 손실 반복(HD3 src04_hrc12는 0.4 s)은 놓침. 단일 간격 주기만 다룸(24p->60p의 2-3 패턴 제외).
+//           위상에 정확히 맞거나 위상 반복에 붙은 손실 반복도 놓침. 짧은 규칙적 끊김을 텔레시네로 잘못 학습하지 않도록 3 s를 요구함.
 void short_freeze(Pipe& p, const Pix& px, int w, int h, double t, Detections& d) {
     constexpr double kRepMot = 0.25, kMoveMot = 0.75, kMaxClusterS = 3.0;
     constexpr double kExact = 0.02;  // 반복 run의 최소 mot <= kExact x 주변 움직임: 거의 같은 프레임(저속 팬·속도 변화) 제외
+    constexpr int kMaxCutRun = 2, kMaxPeriod = 10;  // 컷 직후 반복 허용 길이, 인정하는 반복 주기 상한(프레임)
     constexpr int kIsoFrames = 10, kMaxJoinRun = 8;  // 이어 붙이는 run 길이 상한(HD3 끊김 최대 6, 정지 화면 GOP 펄스 사이 run은 더 김)
     // 장면 컷: 이웃 프레임보다 훨씬 큰 변화. 컷 바로 앞뒤 프레임 중복은 편집 결과(PlanetEarth 실측)라 제외.
     auto cut = [](double a, double nb) { return a > 8 && a > 4 * nb; };
@@ -494,23 +503,46 @@ void short_freeze(Pipe& p, const Pix& px, int w, int h, double t, Detections& d)
     long k = p.frames;
     mot = k ? mot / 1024 : 0;  // 첫 프레임은 비교 대상 없음: 움직임으로 치지 않음
     bool rep = k > 0 && mot < kRepMot;
-    if (p.cand) {
+    const bool run_start = rep && !p.rep_run;
+    if (run_start) {  // 주기 판별: 같은 간격(2~kMaxPeriod)의 반복이 kMaxClusterS 넘게 이어지면 그 간격이 주기(손실 구간의 짧은 규칙적 끊김은 제외). 새 주기를 정하면 진행 중 후보는 주기 반복의 일부라 버림
+        if (p.tele_period && k - p.tele_anchor > 4 * p.tele_period) p.tele_period = 0;  // 주기 반복이 끊긴 지 오래됨
+        p.rep_tele = p.tele_period && (k - p.tele_anchor) % p.tele_period == 0;
+        long g = k - p.last_start;
+        if (g == p.last_gap && g >= 2 && g <= kMaxPeriod) ++p.streak;
+        else p.streak = 1, p.streak_t = t;
+        p.last_gap = g, p.last_start = k;
+        if (p.rep_tele) p.tele_anchor = k;
+        else if (p.streak >= 3 && t - p.streak_t > kMaxClusterS)
+            p.tele_period = int(g), p.tele_anchor = k, p.rep_tele = true, p.cand.reset();
+    }
+    const bool tele = rep && p.rep_tele;  // 주기 반복 프레임은 정상 콘텐츠로 보고 아래 규칙에서 모두 건너뜀
+    if (p.cand && !tele) {
         auto& c = *p.cand;
         if (rep ? t - c.start > kMaxClusterS : k == c.end_frame + 1 && (mot < kMoveMot || cut(c.post1, mot)))
             p.cand.reset();  // 계속되는 반복, 직후 정지 또는 반복 직후 컷
         else if (!rep && !p.rep_run && k >= c.end_frame + kIsoFrames) d.short_freeze.push_back({c.start, c.end}), p.cand.reset();
     }
     if (rep) {
-        if (!p.rep_run) p.rep_start = t, p.rep_pre = k - p.rep_last > kIsoFrames && !cut(p.mot1, p.mot2) ? std::min(p.mot1, p.mot2) : 0, p.rep_min = mot;
-        ++p.rep_run, p.rep_last = k, p.rep_min = std::min(p.rep_min, mot);
+        if (run_start) {
+            p.rep_start = t, p.rep_min = mot, p.rep_cut = cut(p.mot1, p.mot2);
+            // 컷 직후 반복은 컷 앞 움직임을 기준으로 삼되 아래에서 1~2프레임만 인정(그 이상은 편집 중복)
+            p.rep_pre = k - p.rep_last > kIsoFrames ? (p.rep_cut ? p.mot2 : std::min(p.mot1, p.mot2)) : 0;
+        }
+        ++p.rep_run, p.rep_min = std::min(p.rep_min, mot);
+        if (!tele) p.rep_last = k;
     } else if (p.rep_run) {
-        if (p.cand) {  // 후보 뒤 kIsoFrames 안의 run(취소되지 않았으면): 이어 붙이거나 직후 정지면 버림
-            if (mot >= kMoveMot && p.rep_run <= kMaxJoinRun && p.rep_min <= kExact * mot) p.cand->end = t, p.cand->end_frame = k, p.cand->post1 = mot;
-            else p.cand.reset();
-        } else if (p.rep_pre >= kMoveMot && mot >= kMoveMot && p.rep_min <= kExact * std::min(p.rep_pre, mot)) p.cand = Pipe::Cand{p.rep_start, t, k, mot};
+        if (!p.rep_tele) {
+            if (p.cand) {  // 후보 뒤 kIsoFrames 안의 run(취소되지 않았으면): 이어 붙이거나 직후 정지면 버림
+                if (mot >= kMoveMot && p.rep_run <= kMaxJoinRun && p.rep_min <= kExact * mot) p.cand->end = t, p.cand->end_frame = k, p.cand->post1 = mot;
+                else p.cand.reset();
+            } else if (p.rep_pre >= kMoveMot && mot >= kMoveMot && (!p.rep_cut || p.rep_run <= kMaxCutRun) &&
+                       p.rep_min <= kExact * std::min(p.rep_pre, mot))
+                p.cand = Pipe::Cand{p.rep_start, t, k, mot};
+        }
         p.rep_run = 0;
     }
-    p.prev_s = s, p.mot2 = p.mot1, p.mot1 = mot;
+    p.prev_s = s;
+    if (!tele) p.mot2 = p.mot1, p.mot1 = mot;
 }
 
 // 비디오 프레임 한 장의 픽셀 검사: 썸네일/컷 기록, 컬러바, 매크로블로킹, 액티브 픽처.

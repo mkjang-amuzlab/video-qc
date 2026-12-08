@@ -65,11 +65,15 @@ sample(pulldown.ts -f lavfi -i testsrc=s=320x240:r=24000/1001:d=4,fps=60000/1001
 # 시간 노이즈(매 프레임 바뀌는 화면)에서 45번 프레임을 한 번 더 표시: 고립된 1프레임 반복 = 짧은 프리즈.
 # 노이즈는 손실 인코딩하면 반복 프레임도 달라지므로 무손실(ffv1) 160x120으로 만듦.
 set(LL -an -c:v ffv1 -pix_fmt yuv420p -f matroska)
-sample(shortfreeze.mkv -f lavfi -i color=gray:s=160x120:r=30000/1001:d=3,noise=alls=40:allf=t,loop=loop=1:size=1:start=45 ${LL})
+sample(shortfreeze.mkv -f lavfi -i color=gray:s=160x120:r=30000/1001:d=3,noise=alls=40:allf=t,loop=loop=1:size=1:start=46 ${LL})
 # 같은 노이즈 5 s를 24p -> 29.97p로: 5프레임마다 1프레임 반복(주기적) -> 짧은 프리즈 아님.
 # 45번과 3프레임 뒤에 1프레임씩 반복: 가까운 반복은 한 구간(끊김)으로 묶임.
-sample(stutter.mkv -f lavfi -i color=gray:s=160x120:r=30000/1001:d=3,noise=alls=40:allf=t,loop=loop=1:size=1:start=45,loop=loop=1:size=1:start=49 ${LL})
+sample(stutter.mkv -f lavfi -i color=gray:s=160x120:r=30000/1001:d=3,noise=alls=40:allf=t,loop=loop=1:size=1:start=46,loop=loop=1:size=1:start=49 ${LL})
 sample(telecine30.mkv -f lavfi -i color=gray:s=160x120:r=24000/1001:d=5,noise=alls=40:allf=t,fps=30000/1001 ${LL})
+# 텔레시네 4 s 지점 125번 프레임이 직전 프레임 복사로 바뀜(손실 은닉): 주기 위상 밖 반복 1건.
+sample(telecine_loss.mkv -f lavfi -i color=gray:s=160x120:r=24000/1001:d=7,noise=alls=40:allf=t,fps=30000/1001,select=n-125,fps=30000/1001 ${LL})
+# 46번에서 장면이 바뀐 직후 첫 프레임이 1번 더 나옴: 컷 직후 1프레임 반복(손실 은닉)
+sample(cutrep.mkv -f lavfi -i color=gray:s=160x120:r=30000/1001:d=1.5,noise=alls=8:allf=t -f lavfi -i color=white:s=160x120:r=30000/1001:d=1.5,noise=alls=8:allf=t -filter_complex concat=n=2:v=1:a=0,loop=loop=1:size=1:start=46 ${LL})
 
 sample(video_only.ts -f lavfi -i testsrc=${V}:d=3 -an ${ENC})
 
