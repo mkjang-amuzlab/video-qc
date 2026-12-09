@@ -217,7 +217,7 @@ MOS 데이터셋은 지각 화질 점수(4024)를 맞추는 데만 필요함. �
 | Poly@NYU Packet Loss | QVGA H.264, 프레임 전체 손실 + 프레임 복사 은닉 | RAR 비밀번호를 저자에게 메일로 요청 |
 | LIVE Mobile | 200개, 무선 패킷 손실·프레임 정지 포함(4002.003에도 쓸 수 있음) | 신청서 제출 |
 | LIVE-VQA (LIVE Video Quality Database) | 기준 10개 + 열화 150개(768×432 YUV). H.264 비트스트림을 IP·무선 손실 채널로 통과시킨 샘플 포함 | 관리자(Kalpana Seshadrinathan)에게 메일 요청 |
-| VQEG HDTV | 방송형 전송 오류 HRC | CDVL 로그인. HD3 받아 평가함(evaluation_summary 5.9, 2026-12-07) |
+| VQEG HDTV | 방송형 전송 오류 HRC | CDVL 로그인. HD3 받아 평가함(evaluation_summary 5.9, 2026-12-07). 짧은 프리즈(1~2프레임 반복) 양성 샘플로도 씀: 컷 직후 반복 허용·텔레시네 주기 추적(2026-12-08) 후 loss 43/63, 미검출 원인과 시험 수정(되돌림)은 5.9에 기록함 |
 | BVI-Artefact (Bristol·Amazon, 2024) | 전문 제작 HD 소스 60개 → 480개. 10종 아티팩트(전송 오류, 프레임 누락, 블랙 프레임, 어두운 장면, 밴딩 등) 이진 라벨, 일부 프레임 단위 라벨. 4001·4002.001·4002.003에 해당 | 프로젝트 페이지 등록 양식 → 링크 메일 수신 |
 | BSCV (NTU, NeurIPS 2023) | YouTube-VOS·DAVIS 기반 H.264 비트스트림 손상 클립 2.8만 개, 오류 영역 마스크 포함. 4001 recall 확인용(저해상도) | GitHub README의 SharePoint 공개 링크(.tar.gz). 2026-12-04 `T:\mkjang\VQA\bscv`에 `QHD_H265.zip`(0.39 GB, 검사 완료, evaluation_summary 5.8)·`test_142048.tar.gz`(30 GB, 661클립 전부 검출, evaluation_summary 5.8) 받음 |
 | LIVE Wireless | 무선 손실 | 사이트 중단 |
