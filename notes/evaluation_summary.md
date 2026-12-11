@@ -252,6 +252,7 @@ ffmpeg blackdetect/freezedetect/silencedetect 결과와 대조함. 차이는 모
 
 - HRC별 패킷 손실 검출: hrc02 2/9, hrc05 7/9, hrc08 7/9, hrc09 5/9, hrc10 9/9, hrc12 4/9, hrc13 9/9.
 - 정상 소재 오검출: Xiph 5·SVT 5·open-content·방송 TS 5·AVT 45(10개 중 1개 표본) 모두 0건. PlanetEarth 11편 10건(6편).
+  - 짧은 프리즈 개선 후 재확인(2026-12-11): SVT 2022 4K 50p JPEG2000 무손실 5개(natural_complexity, forest_lake, midnight_sun, smoke_sauna, water_flyover) 원본 전체를 직접 돌려 모두 0건. HD3 168개는 loss 44/63(기존 43), coding 오검출 7→4, 원본 0, common 5. SVT-VIDEO-QUALITY-TEST·smithy와 Meridian·Sparks는 이번 패치로 재확인하지 못함.
   - PlanetEarth 남은 건은 원본에 있는 정확한 반복임(예: bbc_02 2411 s의 4프레임 반복). 편집 단계의 반복이라 실제 화면 끊김임.
 - 생성 실소재 회귀: MISS 0 / EXTRA 14(freeze_0.5s 추가, 3절).
 
