@@ -103,7 +103,11 @@ struct Pipe {
     long last_start = -1000000, last_gap = 0, tele_anchor = 0;  // 직전 run 시작 프레임과 그 간격, 주기 위상 기준 프레임
     double streak_t = 0;                                         // 같은 간격 반복이 시작된 시각
     int streak = 0, tele_period = 0;                             // 같은 간격이 이어진 횟수, 학습한 주기(0 = 없음)
-    struct Cand { double start, end; long end_frame; double post1; };
+    struct Cand { double start, end; long end_frame; double post1; double prev_end = -1; long prev_frame = 0;
+                long last_ev = -1, g1 = -1, g2 = -1;  // 후보 뒤 반복 사건(run 병합·약한 반복)의 처음 두 간격
+                void ev(long k) { long g = k - (last_ev >= 0 ? last_ev : end_frame); last_ev = k; if (g1 < 0) g1 = g; else if (g2 < 0) g2 = g; }
+                bool periodic() const { return g1 >= 0 && g1 == g2; }  // 후보가 뒤따르는 자연 주기 반복과 같은 위상(손실이면 위상이 어긋남)
+    };
     std::optional<Cand> cand;
     double ysum = 0, usum = 0, vsum = 0;
     long frames = 0;
@@ -516,24 +520,29 @@ void short_freeze(Pipe& p, const Pix& px, int w, int h, double t, Detections& d)
             p.tele_period = int(g), p.tele_anchor = k, p.rep_tele = true, p.cand.reset();
     }
     const bool tele = rep && p.rep_tele;  // 주기 반복 프레임은 정상 콘텐츠로 보고 아래 규칙에서 모두 건너뜀
+    if (p.cand && !rep && !p.rep_run && p.mot1 >= kRepMot && p.mot2 >= kMoveMot && mot >= kMoveMot && p.mot1 < 0.08 * p.mot2 && p.mot1 < 0.08 * mot)
+        p.cand->ev(k);  // 압축으로 흐려져 반복(kRepMot)에 못 드는 주기 반복: 앞뒤보다 훨씬 약한 프레임
     if (p.cand && !tele) {
         auto& c = *p.cand;
         if (rep ? t - c.start > kMaxClusterS : k == c.end_frame + 1 && (mot < kMoveMot || cut(c.post1, mot)))
-            p.cand.reset();  // 계속되는 반복, 직후 정지 또는 반복 직후 컷
-        else if (!rep && !p.rep_run && k >= c.end_frame + kIsoFrames) d.short_freeze.push_back({c.start, c.end}), p.cand.reset();
+        {   // 계속되는 반복은 취소. 직후 정지·컷이면 이어 붙인 run만 버리고 그 앞까지는 유지(자연 반복 군집이 손실 후보를 지우지 않게)
+            if (!rep && c.prev_end >= 0 && !c.periodic()) c.end = c.prev_end, c.end_frame = c.prev_frame, c.prev_end = -1;
+            else p.cand.reset();
+        }
+        else if (!rep && !p.rep_run && k >= c.end_frame + kIsoFrames) { if (!c.periodic()) d.short_freeze.push_back({c.start, c.end}); p.cand.reset(); }
     }
     if (rep) {
         if (run_start) {
             p.rep_start = t, p.rep_min = mot, p.rep_cut = cut(p.mot1, p.mot2);
             // 컷 직후 반복은 컷 앞 움직임을 기준으로 삼되 아래에서 1~2프레임만 인정(그 이상은 편집 중복)
-            p.rep_pre = k - p.rep_last > kIsoFrames ? (p.rep_cut ? p.mot2 : std::min(p.mot1, p.mot2)) : 0;
+            p.rep_pre = p.rep_cut ? 1.0 : k - p.rep_last > kIsoFrames ? std::min(p.mot1, p.mot2) : 0;  // 컷 직후는 컷 앞 움직임·고립 규칙 대신 반복 mot <= kExact(절대값)만 요구(자연 반복은 0.1 안팎, 손실 반복은 0)
         }
         ++p.rep_run, p.rep_min = std::min(p.rep_min, mot);
         if (!tele) p.rep_last = k;
     } else if (p.rep_run) {
         if (!p.rep_tele) {
             if (p.cand) {  // 후보 뒤 kIsoFrames 안의 run(취소되지 않았으면): 이어 붙이거나 직후 정지면 버림
-                if (mot >= kMoveMot && p.rep_run <= kMaxJoinRun && p.rep_min <= kExact * mot) p.cand->end = t, p.cand->end_frame = k, p.cand->post1 = mot;
+                if (mot >= kMoveMot && p.rep_run <= kMaxJoinRun && p.rep_min <= kExact * mot) { if (p.rep_run <= kMaxCutRun) p.cand->ev(k);  /* 긴 run은 자연 반복이 아님 */ p.cand->prev_end = p.cand->end, p.cand->prev_frame = p.cand->end_frame, p.cand->end = t, p.cand->end_frame = k, p.cand->post1 = mot; }
                 else p.cand.reset();
             } else if (p.rep_pre >= kMoveMot && mot >= kMoveMot && (!p.rep_cut || p.rep_run <= kMaxCutRun) &&
                        p.rep_min <= kExact * std::min(p.rep_pre, mot))
@@ -955,7 +964,7 @@ Detections analyze(const std::string& path, const Template& t) {
         if (p->black_open) d.black.push_back({*p->black_open, kOpen});
         if (p->freeze_open) d.freeze.push_back({*p->freeze_open, kOpen});
         // 짧은 프리즈 후보: 직후 두 프레임까지 움직였으면 파일 끝이 kIsoFrames 전이어도 인정
-        if (p->cand && p->frames > p->cand->end_frame + 1) d.short_freeze.push_back({p->cand->start, p->cand->end});
+        if (p->cand && !p->cand->periodic() && p->frames > p->cand->end_frame + 1) d.short_freeze.push_back({p->cand->start, p->cand->end});
         if (p->colorbar_open) d.colorbar.push_back({*p->colorbar_open, kOpen});
         if (p->mb_open) d.macroblock.push_back({*p->mb_open, kOpen});
         for (auto& [ch, s] : p->silence_open) d.silence.push_back({s, kOpen, ch + p->ch_offset});
