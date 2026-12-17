@@ -102,7 +102,9 @@ struct Pipe {
     bool rep_cut = false, rep_tele = false;  // 진행 중 run이 컷 직후 시작 / 주기(텔레시네) 위상에 맞음
     long last_start = -1000000, last_gap = 0, tele_anchor = 0;  // 직전 run 시작 프레임과 그 간격, 주기 위상 기준 프레임
     double streak_t = 0;                                         // 같은 간격 반복이 시작된 시각
-    int streak = 0, tele_period = 0;                             // 같은 간격이 이어진 횟수, 학습한 주기(0 = 없음)
+    long lp_f[2] = {-1, -1};  // 직전 두 고립 반복 사건의 시작 프레임·시각(긴 주기 자연 반복 판별)
+    double lp_t[2] = {0, 0};
+    int streak = 0, tele_period = 0;                            // 같은 간격이 이어진 횟수, 학습한 주기(0 = 없음)
     struct Cand { double start, end; long end_frame; double post1; double prev_end = -1; long prev_frame = 0;
                 long last_ev = -1, g1 = -1, g2 = -1;  // 후보 뒤 반복 사건(run 병합·약한 반복)의 처음 두 간격
                 void ev(long k) { long g = k - (last_ev >= 0 ? last_ev : end_frame); last_ev = k; if (g1 < 0) g1 = g; else if (g2 < 0) g2 = g; }
@@ -491,7 +493,7 @@ double macroblock(const Pix& px, int w, int h, bool skip, bool err, Pipe& p) {
 void short_freeze(Pipe& p, const Pix& px, int w, int h, double t, Detections& d) {
     constexpr double kRepMot = 0.25, kMoveMot = 0.75, kMaxClusterS = 3.0;
     constexpr double kExact = 0.02;  // 반복 run의 최소 mot <= kExact x 주변 움직임: 거의 같은 프레임(저속 팬·속도 변화) 제외
-    constexpr int kMaxCutRun = 2, kMaxPeriod = 10;  // 컷 직후 반복 허용 길이, 인정하는 반복 주기 상한(프레임)
+    constexpr int kMaxCutRun = 2, kMaxPeriod = 10, kMaxLongPeriod = 25;  // 컷 직후 반복 허용 길이, 인정하는 반복 주기 상한(프레임)
     constexpr int kIsoFrames = 10, kMaxJoinRun = 8;  // 이어 붙이는 run 길이 상한(HD3 끊김 최대 6, 정지 화면 GOP 펄스 사이 run은 더 김)
     // 장면 컷: 이웃 프레임보다 훨씬 큰 변화. 컷 바로 앞뒤 프레임 중복은 편집 결과(PlanetEarth 실측)라 제외.
     auto cut = [](double a, double nb) { return a > 8 && a > 4 * nb; };
@@ -540,7 +542,19 @@ void short_freeze(Pipe& p, const Pix& px, int w, int h, double t, Detections& d)
         ++p.rep_run, p.rep_min = std::min(p.rep_min, mot);
         if (!tele) p.rep_last = k;
     } else if (p.rep_run) {
-        if (!p.rep_tele) {
+        bool nat = false;  // 같은 간격(kIsoFrames 초과~kMaxLongPeriod) 고립 반복 3회 = 자연 주기 반복: 앞서 확정한 두 사건도 취소(후보 확정이 kIsoFrames 뒤라 긴 주기는 Cand::periodic이 못 잡음)
+        if (!p.rep_tele && mot >= kMoveMot && p.rep_run <= kMaxCutRun && p.rep_min <= kExact * mot) {
+            long s0 = k - p.rep_run, g = s0 - p.lp_f[1];
+            nat = p.lp_f[0] >= 0 && g > kIsoFrames && g <= kMaxLongPeriod && g == p.lp_f[1] - p.lp_f[0];
+            if (nat) {
+                auto in = [&](const Interval& x, double v) { return x.start <= v && v <= x.end; };
+                auto& sf = d.short_freeze;
+                sf.erase(std::remove_if(sf.begin(), sf.end(), [&](const Interval& x) { return in(x, p.lp_t[0]) || in(x, p.lp_t[1]); }), sf.end());
+                p.cand.reset();
+            }
+            p.lp_f[0] = p.lp_f[1], p.lp_t[0] = p.lp_t[1], p.lp_f[1] = s0, p.lp_t[1] = p.rep_start;
+        }
+        if (!p.rep_tele && !nat) {
             if (p.cand) {  // 후보 뒤 kIsoFrames 안의 run(취소되지 않았으면): 이어 붙이거나 직후 정지면 버림
                 if (mot >= kMoveMot && p.rep_run <= kMaxJoinRun && p.rep_min <= kExact * mot) { if (p.rep_run <= kMaxCutRun) p.cand->ev(k);  /* 긴 run은 자연 반복이 아님 */ p.cand->prev_end = p.cand->end, p.cand->prev_frame = p.cand->end_frame, p.cand->end = t, p.cand->end_frame = k, p.cand->post1 = mot; }
                 else p.cand.reset();
