@@ -191,6 +191,7 @@ JSON 파일은 항상 `AMUZ_ORIGIN` 위에 덮어씀. 트랜스코딩본 기준�
 |---|---|---|
 | 4002.001 블랙 판정 | blackdetect `pic_th=0.95`, `pix_th=0` | `src/analyze.cpp` |
 | 4002.003 프리즈 판정 | freezedetect `n=-60dB` | `src/analyze.cpp` |
+| 4002.003 짧은 프리즈 판정 | 32x32 루마 평균 차이 `kRepMot` 0.25, `kMoveMot` 0.75, `kExact` 0.02, 반복 간격 11~25프레임 3회는 자연 반복으로 제외 | `src/analyze.cpp` |
 | 4001 블록 판정 | `kEdgeMin` 10, `kEdgeRatio` 3, `kEdgeRatioErr` 2, `kErrWindowS` 2 s, 4변 중 3변 | `src/analyze.cpp` |
 | 4024 PVQ 판정 | 3.0점 미만 샘플 5% 초과(전체 또는 10 s 구간) | `src/pvq.cpp`, `src/pvq.h` |
 
@@ -329,3 +330,6 @@ VQA_RUN_ARGS="-d --name vqa-webui -p 8090:8090" ./dev.sh python3 tools/webui.py
 - [docs/research/4001-macroblocking-methods.md](docs/research/4001-macroblocking-methods.md): 매크로블로킹 검출 방법 조사
 - [docs/superpowers/plans/](docs/superpowers/plans/): 구현 계획 문서
 - [notes/research_check_items.md](notes/research_check_items.md): 검사 항목 조사(102-D 코드 정의 포함)
+- [notes/qc_verification_report.md](notes/qc_verification_report.md): QC 전 항목 검증 보고서(데이터셋별 결과)
+- [notes/short_freeze_verification.md](notes/short_freeze_verification.md): 짧은 프리즈 검증 보고서
+- [notes/evaluation_summary.md](notes/evaluation_summary.md): 평가 경위와 상세 수치
