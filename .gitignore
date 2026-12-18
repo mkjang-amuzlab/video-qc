@@ -1,3 +1,4 @@
 build/
 tests/samples/
 uploads/
+tmp/
