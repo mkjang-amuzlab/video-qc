@@ -23,12 +23,16 @@
 | SVT 2022 | 4K 원본 8개 | 정상 영상 오검출 확인 | 없음 |
 | MCL-JCV | 원본 60개 + 압축본 3060개 | 정상 영상(압축 열화 포함) 오검출 확인 | 없음 |
 
-### 데이터셋 설명
+### 데이터셋 설명 (배포처 자료 기준, 2026-12-18 검색)
 
-- **VQEG HDTV 3 (HD3):** 방송용 HD 영상(9개 원본 소스)에 압축·패킷 손실 등 전송 오류를 넣은 열화 영상 모음. 손실 63개는 패킷 손실로 화면이 깨지거나 반복되는 클립이라 짧은 프리즈의 양성 샘플로 씀. 코딩 72개는 압축 열화만 있는 클립, 원본 13개는 열화 없는 소스, 공통 20개는 별도 공통 소스 클립임. CDVL 로그인으로 받음(라이선스상 사본은 남기지 않음).
-- **PlanetEarth (BBC):** 장면 전환 검출용으로 보유한 다큐멘터리. 편당 약 48분, 360x288 25 fps 11편. 손실 정답은 없고 방송 편집 중 실제로 반복된 프레임이 들어 있어, 검출된 건은 편집 단계의 반복임.
-- **SVT 2022:** 스웨덴 방송사 SVT가 공개한 전문 제작 소스. 3840x2160 50 fps 무손실(JPEG2000 등) 8개. 열화가 없는 깨끗한 영상이라 오검출이 나오면 안 됨.
-- **MCL-JCV:** USC의 H.264 압축 화질 평가 데이터셋. 30개 소스(1080p·720p)를 QP 1~51 단계로 압축함. 원본 YUV 60개와 압축본 3060개를 사용함. 압축 강도가 달라도 정상 영상에서 오검출이 없는지 확인하는 용도임. SRC20은 원본에 25프레임 주기 반복이 있어 규칙 개선의 계기가 됨.
+- **VQEG HDTV 3 (vqeghd3):** VQEG HDTV 프로젝트가 만든 주관 화질 시험 데이터셋 5종(vqeghd1~5) 중 하나로, CDVL(Consumer Digital Video Library)에서 키워드 `vqeghd3`로 찾아 받음. NTIA 논문에 따르면 한 실험은 9개 원본에 21개 HRC(처리 조건)를 적용하며, 일부 HRC는 패킷 손실(예: 짧은 0.7% 손실, 4.2% 손실)과 그에 따른 흐림·움직임 결함·녹색 블록 같은 전송 오류를 담음. Netflix VMAF 문서에 따르면 개별 파일은 받을 수 없고 약 84 GB 통짜 ZIP으로만 배포됨. 손실·코딩·원본·공통 구분과 개수는 이 프로젝트에서 붙인 분류임.
+  - 출처: [VQEG HDTV](https://www.vqeg.org/projects/hdtv/), [NTIA 분석 논문](https://its.ntia.gov/publications/download/vpqm_10_2.pdf), [Netflix VMAF datasets.md](https://github.com/netflix/vmaf/blob/master/resource/doc/datasets.md)
+- **PlanetEarth (BBC):** Zenodo에 공개된 "BBC Dataset for video shot detection"으로 BBC 다큐멘터리 Planet Earth 11편을 담고, 샷 경계·장면 분할 연구의 표준 벤치마크로 쓰임. 한 논문 기준 편당 약 50분. 손실 정답은 없음.
+  - 출처: [Zenodo 레코드](https://zenodo.org/records/14865504), [AutoShot 논문](https://arxiv.org/pdf/2304.06116)
+- **SVT Open Content Video Test Suite 2022 (Natural Complexity):** 스웨덴 SVT가 R&D용으로 공개한 무손실 테스트 영상. 원본은 EXR·JPEG2000으로 저장되고 CC BY 4.0 라이선스이며 FTP(`svtopencontent.svt.se`)로 배포함. 문서를 같이 배포해야 하고 배포 요금은 받을 수 없음. 4K 50p 사양은 검색 결과로 확인하지 못했고, 사용한 8개는 받은 파일에서 직접 확인한 값임.
+  - 출처: [SVT Open Content](https://www.svt.se/opensource/content), [SVT 블로그](https://medium.com/the-svt-tech-blog/introducing-svt-open-content-a-piece-of-natural-complexity-6679b8c1b3bb)
+- **MCL-JCV:** USC MCL이 만든 JND(최소 인지 차이) 기반 H.264/AVC 화질 평가 데이터셋(ICIP 2016). 단일 패스 고정 QP(1~51)로 압축한 영상과 원본을 제공함. USC 페이지는 IP 문제로 30개 중 24개 소스만 공개했다고 적는데, 우리가 받은 파일에는 SRC01~30이 모두 있어 배포본이 페이지 설명과 다를 수 있음.
+  - 출처: [USC MCL-JCV](https://mcl.usc.edu/mcl-jcv-dataset/), [논문 정보(dblp)](https://dblp.org/rec/conf/icip/WangGHLJSWKAK16)
 
 ## 4. 결과
 
