@@ -1,6 +1,6 @@
 # 짧은 프리즈 검출 검증 보고서 (쉬운 버전)
 
-작성일 2026-12-18. 경위와 상세 수치는 `evaluation_summary.md`, 데이터셋 조사는 `vqa_dataset_survey.md`에 있음. 데이터셋 설명은 각 배포처 자료를 2026-12-18에 검색해 옮긴 것임.
+경위와 상세 수치는 `evaluation_summary.md`, 데이터셋 조사는 `vqa_dataset_survey.md`에 있음. 데이터셋 설명은 각 배포처 자료를 옮긴 것임.
 
 ## 1. 한눈에 보기
 
